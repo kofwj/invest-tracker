@@ -149,47 +149,48 @@ const todoItems = (host) => [...section(host, 'today').querySelectorAll('.ov-tod
 /** 组合脉搏 8 项 + 同步与备份 4 项，按 DOM 顺序取值 */
 const briefValues = (host) => [...host.querySelectorAll('.ov-brief-v')].map((el) => el.textContent.trim());
 
-describe('OverviewTab 固定三段', () => {
-  it('三段都在，顺序是 ① 今天 → ② 资产 → ③ 脉搏/同步，今日盈亏在 ① 里', async () => {
+describe('OverviewTab 固定四段', () => {
+  it('四段都在，顺序是 ① 今天 → ② 状态条 → ③ 资产与色条 → ④ 今日涨跌前 5，今日盈亏在 ① 里作为主数字', async () => {
     const { host, app } = mountOverview();
     await flush();
 
     const names = [...host.querySelectorAll('.ov-section')].map((el) => el.getAttribute('data-section'));
-    expect(names).toEqual(['today', 'assets', 'detail']);
+    expect(names).toEqual(['today', 'status', 'assets', 'movers']);
 
-    // 区块顺序（原型自上而下）：今天 → 持仓速览 → 组合脉搏 → 同步与备份
+    // 区块顺序自上而下：今天 → 状态条 → 资产与结构条 → 今日涨跌前 5
     const text = host.textContent;
     const iToday = text.indexOf('今天 · 最近一个交易日');
-    const iHoldings = text.indexOf('持仓速览');
-    const iPulse = text.indexOf('组合脉搏');
-    const iSync = text.indexOf('同步与备份');
+    const iStatus = text.indexOf('价格');
+    const iAssets = text.indexOf('持仓浮盈');
+    const iMovers = text.indexOf('今日涨跌前 5');
     expect(iToday).toBeGreaterThan(-1);
-    expect(iHoldings).toBeGreaterThan(iToday);
-    expect(iPulse).toBeGreaterThan(iHoldings);
-    expect(iSync).toBeGreaterThan(iPulse);
+    expect(iStatus).toBeGreaterThan(iToday);
+    expect(iAssets).toBeGreaterThan(iStatus);
+    expect(iMovers).toBeGreaterThan(iAssets);
 
-    // 「今日盈亏」在 ① 今天里，而不是被账本数字挤到后面
+    // 「今日盈亏」在 ① 今天里作为唯一的大号主数字，总资产降一级放在下方
     const today = section(host, 'today');
     expect(today.querySelector('.ov-lede').textContent).toContain('1234.50');
     expect(today.textContent).toContain('今天 · 最近一个交易日');
-    // 「本月 / 今年」两张卡按新原型删掉了（收益窗口在「收益分析」页看）
+    expect(today.textContent).toContain('现在总资产');
+    expect(today.textContent).toContain('101000.00');
+
+    // 「本月 / 今年」已在旧版删除；「组合脉搏」卡片与原 6 格「同步与备份」已删除
     expect(today.textContent).not.toContain('本月');
     expect(today.textContent).not.toContain('今年');
+    expect(host.textContent).not.toContain('组合脉搏');
     app.unmount();
   });
 
-  it('第 ③ 段收着组合脉搏与同步/备份，且都直接可见；近半月曲线与「今天可做」已删', async () => {
+  it('第 ② 段为轻量状态条：价格/快照/备份/流水线合为一行，正常时为 ok 色调', async () => {
     const { host, app } = mountOverview();
     await flush();
-    const detail = section(host, 'detail');
-    expect(detail.textContent).toContain('组合脉搏');
-    expect(detail.textContent).toContain('同步与备份');
-    expect(detail.textContent).not.toContain('今天可做');
-    // 组合脉搏 8 项 + 同步与备份 6 项（4 项时效 + 2 项备份）都直接渲染出来（不折叠）
-    expect(briefValues(host).length).toBe(14);
-    // 「近半月资产」整块删掉：容器和标题都不再存在
-    expect(host.querySelector('#overviewWeekChart')).toBeNull();
-    expect(host.textContent).not.toContain('近半月');
+    const status = section(host, 'status');
+    expect(status.textContent).toContain('价格');
+    expect(status.textContent).toContain('快照');
+    expect(status.textContent).toContain('2026-03-06');
+    expect(status.textContent).toContain('备份');
+    expect(status.textContent).toContain('流水线正常');
     app.unmount();
   });
 });
@@ -254,7 +255,7 @@ describe('OverviewTab 今日盈亏口径', () => {
 });
 
 describe('OverviewTab 「当日参考」的位置', () => {
-  it('降为「今天」卡里的一行小字（盘中粗估，不入账），资产段只剩四个账本数字', async () => {
+  it('降为「今天」卡里的一行小字（盘中粗估，不入账），总资产与校准在今天卡内展示', async () => {
     const { host, app } = mountOverview();
     await flush();
 
@@ -262,36 +263,39 @@ describe('OverviewTab 「当日参考」的位置', () => {
     expect(today.textContent).toContain('盘中粗估');
     expect(today.textContent).toContain('不入账');
     expect(today.textContent).toContain('120.00');
+    expect(today.textContent).toContain('现在总资产');
+    expect(today.textContent).toContain('101000.00');
 
-    // 资产段不再有「当日参考」卡片：它是盘中口径，不能和账本口径并排
+    // 资产段不再有「当日参考」与「现在总资产」：只列三个账本数字 + 结构色条
     const assets = section(host, 'assets');
     expect(assets.textContent).not.toContain('当日参考');
-    expect(assets.textContent).toContain('现在总资产');
+    expect(assets.textContent).not.toContain('现在总资产');
     expect(assets.textContent).toContain('持仓浮盈');
+    expect(assets.textContent).toContain('全周期盈亏');
     expect(assets.textContent).toContain('现金 + 存款');
-    expect(assets.textContent).toContain('权益 / 防御');
-    expect(assets.textContent).toContain('60.0% / 40.0%');
+    expect(assets.textContent).toContain('权益 60.0%');
+    expect(assets.textContent).toContain('防御 40.0%');
     app.unmount();
   });
 });
 
-describe('OverviewTab 资产四数字 / 持仓速览 / 脉搏 / 同步备份', () => {
-  it('资产四个数字取 dashboard 与配置口径，等权一行', async () => {
+describe('OverviewTab 资产三数字 / 结构色条 / 校准提示 / 今日涨跌前 5', () => {
+  it('资产三个数字取持仓浮盈、全周期盈亏、现金存款，等权一行', async () => {
     const { host, app } = mountOverview({
-      dashboard: ref(flatDashboard({ total_market_value: 80000, holdings_count: 3 })),
+      dashboard: ref(flatDashboard({ total_market_value: 80000, total_profit: 1000, lifetime_profit: 5000, holdings_count: 3 })),
       holdings: ref([{ code: 'a', total_dividend: 1234.5 }, { code: 'b', total_dividend: 100 }]),
     });
     await flush();
 
     const values = [...section(host, 'assets').querySelectorAll('.ov-metric-value')].map((el) => el.textContent.trim());
-    expect(values).toEqual(['101000.00', '+1000.00', '700.00', '60.0% / 40.0%']);
+    expect(values).toEqual(['+1000.00', '+5000.00', '700.00']);
     const assets = section(host, 'assets').textContent;
     expect(assets).toContain('含分红 1334.50');
     expect(assets).toContain('银行 200.00 · 证券 500.00');
     app.unmount();
   });
 
-  it('总资产校准提示挂在资产段里：N 天 / 上次差额 / 平差金额，逾期标红', async () => {
+  it('总资产校准提示挂在今天段（总资产下方）：N 天 / 上次差额 / 平差金额，逾期标红', async () => {
     const { host, app } = mountOverview({
       dashboard: ref(flatDashboard({
         calibration: {
@@ -303,8 +307,7 @@ describe('OverviewTab 资产四数字 / 持仓速览 / 脉搏 / 同步备份', (
     });
     await flush();
 
-    // 不只测「渲染了」：日期口径、差额文案、平差金额三样都得露出来，否则等于把差额又藏起来了
-    const hint = section(host, 'assets').querySelector('.ov-cal-hint');
+    const hint = section(host, 'today').querySelector('.ov-cal-hint');
     expect(hint).toBeTruthy();
     expect(hint.getAttribute('data-level')).toBe('overdue');
     expect(hint.textContent).toContain('距上次校准 47 天');
@@ -316,15 +319,19 @@ describe('OverviewTab 资产四数字 / 持仓速览 / 脉搏 / 同步备份', (
     const { host, app } = mountOverview();
     await flush();
 
-    expect(section(host, 'assets').querySelector('.ov-cal-hint')).toBeNull();
+    expect(section(host, 'today').querySelector('.ov-cal-hint')).toBeNull();
     app.unmount();
   });
 
-  it('持仓速览：保留 aria-label，按市值降序，新增「分红」列', async () => {
+  it('今日涨跌前 5：按今日涨跌幅绝对值排序，显示标的、最新价、涨跌幅、今日贡献、市值', async () => {
     const { host, app } = mountOverview({
       holdings: ref([
-        { code: '000001', name: '小额', category: 'A股权益', quantity: 1, last_price: 10, avg_cost: 9, total_dividend: 5 },
-        { code: '600028', name: '大额', category: 'A股权益', quantity: 10, last_price: 100, avg_cost: 90, total_dividend: 0 },
+        { code: '000001', name: '小波动', category: 'A股权益', quantity: 1, last_price: 10, total_dividend: 5 },
+        { code: '600028', name: '大波动', category: 'A股权益', quantity: 10, last_price: 100, total_dividend: 0 },
+      ]),
+      holdingsDayRows: ref([
+        { code: '000001', name: '小波动', change_pct: 1.2, day_contrib: 1.2 },
+        { code: '600028', name: '大波动', change_pct: -5.6, day_contrib: -56.0 },
       ]),
     });
     await flush();
@@ -332,70 +339,12 @@ describe('OverviewTab 资产四数字 / 持仓速览 / 脉搏 / 同步备份', (
     const table = host.querySelector('[aria-label="持仓速览"]');
     expect(table).toBeTruthy();
     const cols = [...table.querySelectorAll('.stub-col')];
-    expect(cols.map((el) => el.getAttribute('data-label'))).toEqual(['标的', '最新价', '市值', '持仓浮盈', '分红']);
-    // 按市值降序：大额（1000）排在小额（10）前面
+    expect(cols.map((el) => el.getAttribute('data-label'))).toEqual(['标的', '最新价', '涨跌幅', '今日贡献', '市值']);
+    // 按 |涨跌幅| 降序：大波动 (5.6%) 排在小波动 (1.2%) 前面
     expect([...cols[0].querySelectorAll('.asset-cell-name')].map((el) => el.textContent.trim()))
-      .toEqual(['大额', '小额']);
-    // 「分红」列 = 每行的 total_dividend
-    expect([...cols[4].querySelectorAll('.stub-cell')].map((el) => el.textContent.trim())).toEqual(['0.00', '5.00']);
+      .toEqual(['大波动', '小波动']);
+    expect([...cols[2].querySelectorAll('.stub-cell')].map((el) => el.textContent.trim())).toEqual(['-5.60%', '+1.20%']);
     app.unmount();
-  });
-
-  it('组合脉搏 8 项：权益/防御/现金占比/在途/市值/只数/全周期/目标年化', async () => {
-    const { host, app } = mountOverview({
-      dashboard: ref(flatDashboard({
-        total_market_value: 80000,
-        lifetime_profit: 12345.67,
-        holdings_count: 3,
-      })),
-    });
-    await flush();
-
-    expect(briefValues(host).slice(0, 8)).toEqual([
-      '60.0%', '40.0%', '0.7%', '0 笔', '80000.00', '3 只', '+12345.67', '5.00%',
-    ]);
-    app.unmount();
-  });
-
-  it('同步与备份 4 项取价格与快照时效；取不到的显示「—」而不是 0', async () => {
-    const bare = mountOverview();
-    await flush();
-    expect(briefValues(bare.host).slice(8, 12)).toEqual(['—', '—', '2026-03-06', '— / —']);
-    bare.app.unmount();
-
-    const rich = mountOverview({
-      dashboard: ref(flatDashboard({
-        last_price_sync_at: '2026-03-07T19:30:00',
-        price_age_hours: 13.7,
-        price_stale: false,
-        unpriced_count: 0,
-        manual_price_codes: ['600028'],
-      })),
-    });
-    await flush();
-    expect(briefValues(rich.host).slice(8, 12)).toEqual([
-      '03-07 19:30', '13.7 小时前 · 未过期', '2026-03-06', '0 只 / 1 只',
-    ]);
-    rich.app.unmount();
-  });
-
-  it('备份两项：有记录显示时间与份数，取不到显示「—」而不是编一个', async () => {
-    const bare = mountOverview();
-    await flush();
-    // 默认 fixture：ctx 给了最近备份时间；份数回落到 maintenanceStatus.backup_count
-    expect(briefValues(bare.host).slice(12)).toEqual(['2026-03-06 18:00', '1 份']);
-    bare.app.unmount();
-
-    // 两边都取不到 → 「—」：不编「暂无备份」，也不写 0
-    const unknown = mountOverview({ latestBackupText: ref(''), maintenanceStatus: ref({}) });
-    await flush();
-    expect(briefValues(unknown.host).slice(12)).toEqual(['—', '—']);
-    unknown.app.unmount();
-
-    const withBackup = mountOverview({ latestBackupText: ref('2026-03-07 02:15'), backups: ref([{}, {}]) });
-    await flush();
-    expect(briefValues(withBackup.host).slice(12)).toEqual(['2026-03-07 02:15', '2 份']);
-    withBackup.app.unmount();
   });
 });
 

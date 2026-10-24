@@ -156,9 +156,9 @@ describe('页头不再和 tab 重复', () => {
 describe('总览页指标栅格', () => {
   const src = readFileSync(join(VIEWS_DIR, 'OverviewTab.vue'), 'utf-8');
 
-  it('列数按段指定（资产 4 个数字一行；今天卡左右两栏）', () => {
-    expect(src, '「资产」段应为 4 轨（总资产 / 持仓浮盈 / 现金+存款 / 权益·防御）')
-      .toMatch(/\[data-section="assets"\]\s+\.overview-metrics\s*\{[^}]*repeat\(4/);
+  it('列数按段指定（资产 3 个数字一行；今天卡左右两栏）', () => {
+    expect(src, '「资产」段应为 3 轨（持仓浮盈 / 全周期盈亏 / 现金+存款）')
+      .toMatch(/\[data-section="assets"\]\s+\.overview-metrics\s*\{[^}]*repeat\(3/);
     expect(src, '「今天」卡应为左右两栏（左今日盈亏 / 右待办）')
       .toMatch(/\.ov-today\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)\s+minmax\(0,\s*1fr\)/);
   });

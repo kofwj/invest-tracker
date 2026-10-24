@@ -3,7 +3,7 @@
     <!-- 收盘后还没记快照：提示 + 补记入口（两个页面共用同一个组件）；全页只出现一次 -->
     <SnapshotReminder />
 
-    <!-- ① 今天：今日盈亏 + 盘中粗估 + 最新价同步时间 / 右侧「要动手」 -->
+    <!-- ① 今天：唯一的大号数字是今日盈亏；总资产 + 校准降一级写在下面 / 右侧「要动手」 -->
     <section class="ov-section" data-section="today">
       <div class="ov-card pad">
         <div class="ov-today">
@@ -14,11 +14,16 @@
               <span v-if="todayPnlPctText" class="ov-lede-meta num" :class="todayPnlTone">{{ todayPnlPctText }}</span>
               <span class="ov-lede-note">{{ todayPnlNote }}</span>
             </div>
+            <div class="ov-total-line">
+              <span class="ov-total-label">现在总资产</span>
+              <span class="ov-total-value num" :title="formatMoney(dash.total_assets)">{{ formatMoney(dash.total_assets) }}</span>
+            </div>
+            <!-- 距上次校准 N 天 · 上次差额 Y 元；点开填实测总额，差额落成可见平差 -->
+            <CalibrationHint />
             <div class="ov-hero-foot">
               <span class="ov-hero-ref" :title="`盘中估算，不入账 · ${formatMoney(todayContrib, 2, true)}`">
                 盘中粗估 {{ formatMoney(todayContrib, 2, true) }}（不入账）
               </span>
-              <span>最新价 {{ priceSyncText }} 同步</span>
             </div>
           </div>
 
@@ -41,17 +46,23 @@
       </div>
     </section>
 
-    <!-- ② 资产：四个数字一行（发丝线分格）+ 持仓速览 -->
+    <!-- ② 状态条：正常时一行灰字；有问题才变色并把具体项列出来（点了去运维页） -->
+    <section class="ov-section" data-section="status">
+      <div class="ov-status-bar" :class="'status-' + statusTone">
+        <button type="button" class="ov-status-line" :title="statusTitle" @click="goTab('ops-backup')">
+          <span class="ov-status-dot" aria-hidden="true"></span>
+          <span class="ov-status-item">价格 <span class="num">{{ priceSyncText }}</span></span>
+          <span class="ov-status-item">快照 <span class="num">{{ dash.latest_snapshot_date || '—' }}</span></span>
+          <span class="ov-status-item">备份 <span class="num">{{ backupText }}</span></span>
+          <span class="ov-status-item">{{ pipelineText }}</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- ③ 资产：三个账本数字 + 一条结构色条（权益 / 防御 / 现金），百分比只在这里出现一次 -->
     <section class="ov-section" data-section="assets">
       <div class="ov-card">
         <div class="overview-metrics">
-          <div class="ov-metric">
-            <div class="ov-metric-label">现在总资产</div>
-            <div class="ov-metric-value" :title="formatMoney(dash.total_assets)">{{ formatMoney(dash.total_assets) }}</div>
-            <div class="ov-metric-sub">市值 {{ formatMoney(dash.total_market_value) }} + 现金存款 {{ formatMoney(cashAndBank) }}</div>
-            <!-- 距上次校准 N 天 · 上次差额 Y 元；点开填实测总额，差额落成可见平差 -->
-            <CalibrationHint />
-          </div>
           <div class="ov-metric">
             <div class="ov-metric-label">持仓浮盈</div>
             <div class="ov-metric-value" :class="profitTone" :title="formatMoney(dash.total_profit, 2, true)">
@@ -60,22 +71,43 @@
             <div class="ov-metric-sub">{{ holdingsCount }} 只 · 含分红 {{ formatMoney(dividendSum) }}</div>
           </div>
           <div class="ov-metric">
+            <div class="ov-metric-label">全周期盈亏</div>
+            <div class="ov-metric-value" :class="lifetimeTone" :title="formatMoney(dash.lifetime_profit, 2, true)">
+              {{ formatMoney(dash.lifetime_profit, 2, true) }}
+            </div>
+            <div class="ov-metric-sub">摊薄成本口径，接近券商「累计盈亏」</div>
+          </div>
+          <div class="ov-metric">
             <div class="ov-metric-label">现金 + 存款</div>
             <div class="ov-metric-value" :title="formatMoney(cashAndBank)">{{ formatMoney(cashAndBank) }}</div>
             <div class="ov-metric-sub">银行 {{ formatMoney(dash.bank_balance) }} · 证券 {{ formatMoney(dash.securities_cash) }}</div>
           </div>
-          <div class="ov-metric">
-            <div class="ov-metric-label">权益 / 防御</div>
-            <div class="ov-metric-value">{{ equityPctText }} / {{ defensivePctText }}</div>
-            <div class="ov-metric-sub">市值口径 · 偏离见「结构与目标」</div>
-          </div>
         </div>
+        <button
+          v-if="mixSegments.length"
+          type="button"
+          class="ov-mix"
+          title="去「结构与目标」看偏离"
+          aria-label="资产结构：去结构与目标"
+          @click="goTab('allocation')"
+        >
+          <span
+            v-for="seg in mixSegments"
+            :key="seg.key"
+            class="ov-mix-seg"
+            :class="'mix-' + seg.key"
+            :style="{ flexGrow: seg.pct }"
+          >{{ seg.label }} {{ seg.pct.toFixed(1) }}%</span>
+        </button>
       </div>
+    </section>
 
+    <!-- ④ 今日涨跌前 5：按涨跌幅绝对值排序，点击看全部 -->
+    <section class="ov-section" data-section="movers">
       <div class="ov-card pad">
         <div class="ov-card-head">
-          <h2 class="ov-h2">持仓速览</h2>
-          <span class="ov-note">{{ holdingsCount }} 只 · 按市值排序</span>
+          <h2 class="ov-h2">今日涨跌前 5</h2>
+          <span class="ov-note">按涨跌幅绝对值 · 盘中粗估</span>
           <button type="button" class="ov-btn compact" @click="goTab('holdings')">
             <ArrowUpRight :size="14" :stroke-width="2" />
             全部明细
@@ -84,7 +116,7 @@
 
         <div v-if="!holdingsPreview.length" class="empty-hint" style="margin-bottom: 8px;">
           <strong>还没有持仓速览</strong>
-          <span>录交易或同步价后这里会出现前几只。也可直接去明细页。</span>
+          <span>录交易或拉取行情后这里会出现涨跌最大的标的。也可直接去明细页。</span>
           <el-button size="small" type="primary" plain @click="goTab('holdings')">去持仓明细</el-button>
         </div>
         <DataTable
@@ -114,24 +146,26 @@
             </el-table-column>
             <el-table-column label="最新价" min-width="96" align="right" header-align="right">
               <template #default="scope">
-                <span class="num-cell">{{ formatMoney(scope.row.last_price, 4) }}</span>
+                <span class="num-cell">{{ formatMoney(scope.row.last_price || scope.row.price, 4) }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="涨跌幅" min-width="96" align="right" header-align="right">
+              <template #default="scope">
+                <span class="num-cell" :class="toneOf(scope.row.change_pct)">
+                  {{ scope.row.change_pct != null ? pctSigned(scope.row.change_pct) : '—' }}
+                </span>
+              </template>
+            </el-table-column>
+            <el-table-column label="今日贡献" min-width="112" align="right" header-align="right">
+              <template #default="scope">
+                <span class="num-cell" :class="toneOf(scope.row.day_contrib)">
+                  {{ scope.row.day_contrib == null ? '—' : formatMoney(scope.row.day_contrib, 2, true) }}
+                </span>
               </template>
             </el-table-column>
             <el-table-column label="市值" min-width="112" align="right" header-align="right">
               <template #default="scope">
                 <span class="num-cell">{{ formatMoney(Number(scope.row.quantity || 0) * Number(scope.row.last_price || 0)) }}</span>
-              </template>
-            </el-table-column>
-            <el-table-column label="持仓浮盈" min-width="112" align="right" header-align="right">
-              <template #default="scope">
-                <span class="num-cell" :class="holdingFloatProfit(scope.row) >= 0 ? 'num-up' : 'num-down'">
-                  {{ formatMoney(holdingFloatProfit(scope.row), 2, true) }}
-                </span>
-              </template>
-            </el-table-column>
-            <el-table-column label="分红" min-width="104" align="right" header-align="right">
-              <template #default="scope">
-                <span class="num-cell">{{ formatMoney(scope.row.total_dividend) }}</span>
               </template>
             </el-table-column>
           </el-table>
@@ -146,96 +180,17 @@
               </div>
               <div class="m-card-row m-card-sub">
                 <div>{{ row.code }} · {{ row.category || '未分类' }}</div>
-                <div :class="holdingFloatProfit(row) >= 0 ? 'num-up' : 'num-down'" class="num-cell">
-                  {{ formatMoney(holdingFloatProfit(row), 2, true) }}
+                <div :class="toneOf(row.change_pct)" class="num-cell">
+                  {{ row.change_pct != null ? pctSigned(row.change_pct) : '—' }}
                 </div>
               </div>
               <div class="m-card-meta">
-                <span>最新价 <span class="num-cell">{{ formatMoney(row.last_price, 4) }}</span></span>
-                <span>分红 <span class="num-cell">{{ formatMoney(row.total_dividend) }}</span></span>
+                <span>最新价 <span class="num-cell">{{ formatMoney(row.last_price || row.price, 4) }}</span></span>
+                <span>贡献 <span class="num-cell" :class="toneOf(row.day_contrib)">{{ row.day_contrib == null ? '—' : formatMoney(row.day_contrib, 2, true) }}</span></span>
               </div>
             </div>
           </template>
         </DataTable>
-      </div>
-    </section>
-
-    <!-- ③ 组合脉搏 + 同步与备份：都不折叠，进页就能看见 -->
-    <section class="ov-section" data-section="detail">
-      <div class="ov-card pad">
-        <div class="ov-card-head">
-          <h2 class="ov-h2">组合脉搏</h2>
-          <span class="ov-note">市值口径 · 结构目标见「结构与目标」</span>
-        </div>
-        <div class="ov-brief">
-          <div>
-            <div class="ov-brief-k">权益仓位</div>
-            <div class="ov-brief-v num">{{ equityPctText }}</div>
-          </div>
-          <div>
-            <div class="ov-brief-k">防御资产</div>
-            <div class="ov-brief-v num">{{ defensivePctText }}</div>
-          </div>
-          <div>
-            <div class="ov-brief-k">现金 + 存款占比</div>
-            <div class="ov-brief-v num">{{ cashRatioText }}</div>
-          </div>
-          <div>
-            <div class="ov-brief-k">在途申购</div>
-            <div class="ov-brief-v num">{{ pendingCountText }}</div>
-          </div>
-          <div>
-            <div class="ov-brief-k">持仓市值</div>
-            <div class="ov-brief-v num">{{ formatMoney(dash.total_market_value) }}</div>
-          </div>
-          <div>
-            <div class="ov-brief-k">持仓只数</div>
-            <div class="ov-brief-v num">{{ holdingsCount }} 只</div>
-          </div>
-          <div>
-            <div class="ov-brief-k">全周期盈亏</div>
-            <div class="ov-brief-v num" :class="lifetimeTone" :title="formatMoney(dash.lifetime_profit, 2, true)">
-              {{ formatMoney(dash.lifetime_profit, 2, true) }}
-            </div>
-          </div>
-          <div>
-            <div class="ov-brief-k">目标年化</div>
-            <div class="ov-brief-v num">{{ expectedReturnText }}</div>
-          </div>
-        </div>
-      </div>
-
-      <div class="ov-card pad">
-        <div class="ov-card-head">
-          <h2 class="ov-h2">同步与备份</h2>
-          <span class="ov-note">价格与快照的时效</span>
-        </div>
-        <div class="ov-brief">
-          <div>
-            <div class="ov-brief-k">最新价同步</div>
-            <div class="ov-brief-v num" :title="latestPriceStatusText">{{ priceSyncText }}</div>
-          </div>
-          <div>
-            <div class="ov-brief-k">价格时效</div>
-            <div class="ov-brief-v num" :class="dash.price_stale ? 'warn' : ''">{{ priceAgeText }}</div>
-          </div>
-          <div>
-            <div class="ov-brief-k">最近快照</div>
-            <div class="ov-brief-v num">{{ dash.latest_snapshot_date || '—' }}</div>
-          </div>
-          <div>
-            <div class="ov-brief-k">未定价 / 手动价</div>
-            <div class="ov-brief-v num">{{ priceQualityText }}</div>
-          </div>
-          <div>
-            <div class="ov-brief-k">最近备份</div>
-            <div class="ov-brief-v num" :title="String(unwrap(maintenanceStatus)?.latest_backup || '')">{{ backupText }}</div>
-          </div>
-          <div>
-            <div class="ov-brief-k">备份份数</div>
-            <div class="ov-brief-v num">{{ backupCountText }}</div>
-          </div>
-        </div>
       </div>
     </section>
   </div>
@@ -258,6 +213,7 @@ const {
   pendingTransactions,
   goPendingTransactions,
   marketSignals,
+  holdingsDayRows,
   refreshMarket,
   showTransactions,
   formatMoney,
@@ -265,15 +221,11 @@ const {
   goTab,
   allocationSummary,
   portfolioExpectedReturn,
-  // 收益分析模块的口径：今日盈亏直接复用 perfTodayPnl（今天已有正式快照时照样给数）。
-  // perfTodayRow 是给「每日收益」表补一行用的，今天有快照时会返回 null，首页不能用。
   perfSummary,
   perfTodayPnl,
   perfLatestSnapshotDate,
-  // 人工对账记录：和快照明细（SnapshotPanel）用的是同一个 GET /snapshots/reconcile
   reconcileData,
   fetchReconcile,
-  // 备份信息：原来挂在底部状态条上，状态条删掉后挪进「同步与备份」
   latestBackupText,
   backups,
   maintenanceStatus,
@@ -283,16 +235,19 @@ const {
 const unwrap = (v) => (v && typeof v === 'object' && 'value' in v ? v.value : v);
 const dash = computed(() => unwrap(dashboard) || {});
 const snapshotDone = computed(() => !!unwrap(todaySnapshotDone));
-/** performance 模块的今日盈亏口径（perfTodayPnl）；null = 拿不到今日口径（不估算） */
 const perfToday = computed(() => unwrap(perfTodayPnl) || null);
-/** 收益分析模块有没有拉到过数据（区分「没数」和「没加载」） */
 const perfLoaded = computed(() => !!unwrap(perfSummary));
 
-/** 百分比（默认一位小数）；取不到给「—」而不是 0 */
-function pctText(value, digits = 1) {
+function pctSigned(value, digits = 2) {
   if (value === null || value === undefined || value === '') return '—';
   const n = Number(value);
-  return Number.isFinite(n) ? `${n.toFixed(digits)}%` : '—';
+  if (!Number.isFinite(n)) return '—';
+  return `${n >= 0 ? '+' : ''}${n.toFixed(digits)}%`;
+}
+
+function toneOf(value) {
+  if (value === null || value === undefined || value === '') return '';
+  return Number(value) >= 0 ? 'up' : 'down';
 }
 
 const holdingsCount = computed(() => {
@@ -302,20 +257,36 @@ const holdingsCount = computed(() => {
   return Array.isArray(list) ? list.length : 0;
 });
 
-/** 持仓速览：按市值降序（原型就是按市值排的） */
+/** 持仓速览：按今日涨跌幅绝对值降序，最多 5 只 */
 const holdingsPreview = computed(() => {
   const list = holdings?.value ?? holdings ?? [];
   if (!Array.isArray(list)) return [];
+  const dayMap = {};
+  const dRows = unwrap(holdingsDayRows) || [];
+  if (Array.isArray(dRows)) {
+    dRows.forEach((r) => { if (r?.code) dayMap[r.code] = r; });
+  }
+
   return [...list]
-    .map((r) => ({
-      ...r,
-      _mv: Number(r.quantity || 0) * Number(r.last_price || 0),
-    }))
-    .sort((a, b) => b._mv - a._mv)
-    .slice(0, 12);
+    .map((r) => {
+      const d = dayMap[r.code] || {};
+      return {
+        ...r,
+        _mv: Number(r.quantity || 0) * Number(r.last_price || 0),
+        change_pct: d.change_pct ?? r.change_pct ?? null,
+        day_contrib: d.day_contrib ?? r.day_contrib ?? null,
+      };
+    })
+    .sort((a, b) => {
+      const aAbs = a.change_pct != null ? Math.abs(Number(a.change_pct)) : -1;
+      const bAbs = b.change_pct != null ? Math.abs(Number(b.change_pct)) : -1;
+      if (bAbs !== aAbs) return bAbs - aAbs;
+      return b._mv - a._mv;
+    })
+    .slice(0, 5);
 });
 
-/** 累计分红（持仓表 total_dividend 之和）；没有持仓时给 null，显示「—」 */
+/** 累计分红（持仓表 total_dividend 之和） */
 const dividendSum = computed(() => {
   const list = holdings?.value ?? holdings ?? [];
   if (!Array.isArray(list) || !list.length) return null;
@@ -333,21 +304,20 @@ const cashAndBank = computed(() => {
 });
 
 const summary = computed(() => allocationSummary?.value ?? allocationSummary ?? {});
-const equityPctText = computed(() => pctText(summary.value.equityRatio));
-const defensivePctText = computed(() => pctText(summary.value.defensiveRatio));
 
-/** 「现金 + 存款」占总资产的比例 */
-const cashRatioText = computed(() => {
+/** 结构比例堆叠色条（权益 / 防御 / 现金） */
+const mixSegments = computed(() => {
+  const s = summary.value;
+  const eq = Number(s.equityRatio || 0);
+  const def = Number(s.defensiveRatio || 0);
   const total = Number(dash.value.total_assets || 0);
-  if (!(total > 0)) return '—';
-  return `${(cashAndBank.value / total * 100).toFixed(1)}%`;
-});
-
-const expectedReturnText = computed(() => {
-  const raw = unwrap(portfolioExpectedReturn);
-  if (raw === null || raw === undefined || raw === '') return '—';
-  const n = Number(raw);
-  return Number.isFinite(n) ? `${n.toFixed(2)}%` : '—';
+  if (!(total > 0) && eq <= 0 && def <= 0) return [];
+  const cash = Math.max(0, 100 - eq - def);
+  return [
+    { key: 'equity', label: '权益', pct: eq },
+    { key: 'defensive', label: '防御', pct: def },
+    { key: 'cash', label: '现金+存款', pct: cash },
+  ].filter((x) => x.pct > 0.05);
 });
 
 const profitTone = computed(() => (Number(dash.value.total_profit || 0) >= 0 ? 'up' : 'down'));
@@ -360,9 +330,8 @@ const pendingCount = computed(() => {
   const rows = unwrap(pendingTransactions);
   return Array.isArray(rows) ? rows.length : 0;
 });
-const pendingCountText = computed(() => `${pendingCount.value} 笔`);
 
-/** 最新一次成功同步价的时间：ISO → 「MM-DD HH:mm」（原型就是短格式） */
+/** 最新一次成功同步价的时间 */
 const priceSyncText = computed(() => {
   const d = dash.value;
   const raw = d.last_price_sync_at || d.latest_price_updated_at;
@@ -372,41 +341,46 @@ const priceSyncText = computed(() => {
   return m ? `${m[1]} ${m[2]}` : s.slice(0, 16);
 });
 
-/** 价格时效：几小时前 + 有没有过期（后端 price_age_hours / price_stale） */
-const priceAgeText = computed(() => {
-  const d = dash.value;
-  const h = d.price_age_hours;
-  const stale = !!d.price_stale;
-  if (h === null || h === undefined || h === '' || !Number.isFinite(Number(h))) {
-    return stale ? '已偏旧' : '—';
-  }
-  return `${Number(h).toFixed(1)} 小时前 · ${stale ? '已过期' : '未过期'}`;
-});
-
-/** 未定价 / 手动价 只数；两项都取不到给「—」 */
-const priceQualityText = computed(() => {
-  const d = dash.value;
-  const unpriced = d.unpriced_count === null || d.unpriced_count === undefined ? null : Number(d.unpriced_count);
-  let manual = null;
-  if (d.manual_price_count !== null && d.manual_price_count !== undefined) manual = Number(d.manual_price_count);
-  else if (Array.isArray(d.manual_price_codes)) manual = d.manual_price_codes.length;
-  const fmt = (v) => (v === null || !Number.isFinite(v) ? '—' : `${v} 只`);
-  return `${fmt(unpriced)} / ${fmt(manual)}`;
-});
-
 const maintenance = computed(() => unwrap(maintenanceStatus) || {});
-/** 最近备份时间：ctx 没给就回落到 maintenanceStatus，再没有就「—」（不编成「暂无备份」） */
+
 const backupText = computed(() => {
   const v = unwrap(latestBackupText);
   if (v != null && v !== '') return String(v);
   const at = maintenance.value.latest_backup_at;
   return at ? String(at).replace('T', ' ').slice(0, 16) : '—';
 });
-const backupCountText = computed(() => {
-  const list = unwrap(backups);
-  if (Array.isArray(list) && list.length) return `${list.length} 份`;
-  const n = maintenance.value.backup_count;
-  return n == null ? '—' : `${Number(n)} 份`;
+
+const heartbeats = computed(() => {
+  const jobs = Array.isArray(maintenance.value?.heartbeats?.jobs)
+    ? maintenance.value.heartbeats.jobs
+    : [];
+  return jobs.map((row) => {
+    let tone = 'ok';
+    if (row.level === 'overdue' || row.level === 'never') tone = 'danger';
+    else if (row.level === 'due') tone = 'warn';
+    return { ...row, tone };
+  });
+});
+
+const pipelineText = computed(() => {
+  const hbs = heartbeats.value;
+  const bad = hbs.filter((h) => h.tone === 'danger').length;
+  if (bad > 0) return `${bad} 条流水线逾期`;
+  const warn = hbs.filter((h) => h.tone === 'warn').length;
+  if (warn > 0) return `${warn} 条流水线接近逾期`;
+  if (dash.value.price_stale) return '价格偏旧';
+  return '流水线正常';
+});
+
+const statusTone = computed(() => {
+  const hbs = heartbeats.value;
+  if (hbs.some((h) => h.tone === 'danger')) return 'danger';
+  if (hbs.some((h) => h.tone === 'warn') || dash.value.price_stale) return 'warn';
+  return 'ok';
+});
+
+const statusTitle = computed(() => {
+  return `价格同步：${priceSyncText.value} · 资产快照：${dash.value.latest_snapshot_date || '—'} · 备份：${backupText.value} · 点击去运维管理`;
 });
 
 // ------------------------------------------------------- ① 今天：盈亏口径
@@ -415,23 +389,26 @@ const todayPnlTone = computed(() => {
   if (!row || row.change == null) return '';
   return Number(row.change) >= 0 ? 'up' : 'down';
 });
-/** 拿不到今日窗口就显示「—」并说明原因，绝不自己估算 */
+
 const todayPnlText = computed(() => {
   const row = perfToday.value;
   if (!row || row.change == null) return '—';
   return formatMoney(row.change, 2, true);
 });
+
 const todayPnlPctText = computed(() => {
   const row = perfToday.value;
   if (!row || row.change == null || row.pct == null) return '';
   return formatPercent(Number(row.pct), 2);
 });
+
 const todayPnlTitle = computed(() => {
   const row = perfToday.value;
   if (!row || row.change == null) return '没有可用的今日口径（不估算）';
   const pctText = row.pct != null ? ` · ${formatPercent(Number(row.pct), 2)}` : '';
   return `今日盈亏 ${formatMoney(row.change, 2, true)}${pctText}`;
 });
+
 const todayPnlNote = computed(() => {
   const row = perfToday.value;
   if (row && row.change != null) {
@@ -441,7 +418,6 @@ const todayPnlNote = computed(() => {
     if (row.closed) return row.prevDate ? `已收盘 · 较 ${row.prevDate}` : '已收盘 · 今日快照';
     return row.baseDate ? `盘中口径 · 基准 ${row.baseDate}` : '未收盘，盘中口径';
   }
-  // 没数时先说清是哪一种「没有」，别让用户以为是零
   if (!perfLoaded.value) return '收益数据未加载，进「收益分析」就有数';
   const latest = unwrap(perfLatestSnapshotDate);
   if (snapshotDone.value) {
@@ -450,10 +426,9 @@ const todayPnlNote = computed(() => {
   return '拿不到今日口径（快照断档），不估算';
 });
 
-/** 人工对账记录；null/undefined = 还没录过 */
 const reconcileRecord = computed(() => unwrap(reconcileData) || null);
 
-/** 待办：只收「需要你动手」的事，每条都能点着跳到对应页面 */
+/** 待办：只收「需要你动手」的事 */
 const todoItems = computed(() => {
   const list = [];
   const d = dash.value;
@@ -479,13 +454,11 @@ const todoItems = computed(() => {
       hint: '逐日收益靠它，补一条再收工',
       action: '去收益与快照',
       run: () => {
-        // 资产快照页已并入「收益与快照」（快照明细在那里）
         if (typeof goTab === 'function') goTab('performance');
       },
     });
   }
 
-  // 没有人工对账记录：账本和券商实际余额还没对齐过一次
   if (!reconcileRecord.value) {
     list.push({
       key: 'reconcile',
@@ -493,7 +466,6 @@ const todoItems = computed(() => {
       hint: '每周对照券商实际余额录一次',
       action: '去对账',
       run: () => {
-        // 人工对账表单在「收益与快照」页的快照明细里
         if (typeof goTab === 'function') goTab('performance');
       },
     });
@@ -518,7 +490,6 @@ const todoItems = computed(() => {
 async function refreshOverview() {
   const jobs = [];
   if (typeof refreshMarket === 'function') jobs.push(refreshMarket());
-  // 人工对账记录只在快照明细那条链路上拉过；总览先进时要补一次，否则待办会误报「还没做过」
   if (typeof fetchReconcile === 'function' && !reconcileRecord.value) jobs.push(fetchReconcile());
   if (jobs.length) await Promise.all(jobs);
 }
@@ -533,21 +504,18 @@ onMounted(() => {
 </script>
 
 <style scoped>
-/* 视觉语言照 docs/design/prototype/overview.html：页底色由 body 给，这里只排卡片。
-   卡片 = surface + 1px border + 16 圆角 + 极淡阴影；卡内分区一律用发丝线，不再卡片套卡片。 */
 .overview-page {
   color: var(--app-text);
   font-feature-settings: "cv01", "ss03";
 }
 
-/* 数字一律等宽 + tabular-nums */
 .num {
   font-family: ui-monospace, "SF Mono", Menlo, Consolas, "Roboto Mono", monospace;
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.02em;
 }
 
-.ov-section { margin-bottom: 22px; }
+.ov-section { margin-bottom: 20px; }
 .ov-section:last-child { margin-bottom: 0; }
 
 .ov-card {
@@ -585,7 +553,7 @@ onMounted(() => {
 .down { color: var(--app-down); }
 .warn { color: var(--app-warn); }
 
-/* ① 今天：左右两栏，窄屏上下堆叠 */
+/* ① 今天：左右两栏，主数字突出 */
 .ov-today {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
@@ -618,17 +586,35 @@ onMounted(() => {
 }
 .ov-lede-meta { font-size: 13px; font-weight: 500; color: var(--app-muted); }
 .ov-lede-note { font-size: 13px; font-weight: 500; color: var(--app-muted); }
+
+.ov-total-line {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-top: 10px;
+  font-size: 14px;
+}
+.ov-total-label {
+  font-size: 12.5px;
+  color: var(--app-muted);
+}
+.ov-total-value {
+  font-size: 17px;
+  font-weight: 650;
+  color: var(--app-text);
+}
+
 .ov-hero-foot {
   display: flex;
   gap: 18px;
   flex-wrap: wrap;
-  margin-top: 12px;
+  margin-top: 10px;
   font-size: 12px;
   color: var(--app-soft);
 }
 .ov-hero-ref { white-space: nowrap; }
 
-/* 待办：一行一条，能点就跳 */
+/* 待办 */
 .ov-todo-head {
   font-size: 12px;
   font-weight: 600;
@@ -684,23 +670,61 @@ onMounted(() => {
   white-space: nowrap;
 }
 
-/* 卡片头：h2 + 说明 + 右侧动作 */
-.ov-card-head {
+/* ② 状态条：极简一行 */
+.ov-status-bar {
   display: flex;
-  align-items: baseline;
-  gap: 12px;
-  margin-bottom: 14px;
+  align-items: center;
+  padding: 6px 14px;
+  border-radius: 8px;
+  background: var(--app-bg-soft, rgba(125, 125, 125, 0.05));
+  border: 1px solid var(--app-hairline);
+  font-size: 12px;
+  color: var(--app-muted);
 }
-.ov-h2 { margin: 0; font-size: 15px; font-weight: 650; color: var(--app-text); }
-.ov-note { font-size: 12px; color: var(--app-soft); margin-right: auto; }
+.ov-status-bar.status-warn {
+  background: var(--app-warn-soft);
+  color: var(--app-warn);
+  border-color: color-mix(in srgb, var(--app-warn) 30%, transparent);
+}
+.ov-status-bar.status-danger {
+  background: var(--app-down-soft);
+  color: var(--app-down);
+  border-color: color-mix(in srgb, var(--app-down) 30%, transparent);
+}
+.ov-status-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  background: transparent;
+  border: none;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.ov-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--app-up);
+}
+.status-warn .ov-status-dot { background: var(--app-warn); }
+.status-danger .ov-status-dot { background: var(--app-down); }
+.ov-status-item { display: inline-flex; align-items: center; gap: 4px; }
 
-/* ② 资产：四个数字一行，发丝线分格 */
+/* ③ 资产：三个数字一行 + 色条 */
 .overview-metrics {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
-[data-section="assets"] .overview-metrics { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-.ov-metric { padding: 18px 22px; min-width: 0; }
+[data-section="assets"] .overview-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.ov-metric {
+  padding: 18px 22px;
+  min-width: 0;
+  border-left: 1px solid var(--app-hairline);
+}
+.ov-metric:first-child { border-left: 0; }
 .ov-metric-label {
   font-size: 12px;
   font-weight: 600;
@@ -724,7 +748,44 @@ onMounted(() => {
   color: var(--app-soft);
 }
 
-/* 持仓速览表：跟着卡片底色走，边框用发丝线 */
+/* 结构比例条 */
+.ov-mix {
+  width: 100%;
+  display: flex;
+  height: 24px;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+  border-top: 1px solid var(--app-hairline);
+  overflow: hidden;
+}
+.ov-mix-seg {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 600;
+  color: #fff;
+  white-space: nowrap;
+  overflow: hidden;
+  transition: opacity 0.15s ease;
+}
+.ov-mix-seg:hover { opacity: 0.88; }
+.mix-equity { background: #3b5998; }
+.mix-defensive { background: #17a2b8; }
+.mix-cash { background: #6c757d; }
+
+/* ④ 今日涨跌前 5 */
+.ov-card-head {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.ov-h2 { margin: 0; font-size: 15px; font-weight: 650; color: var(--app-text); }
+.ov-note { font-size: 12px; color: var(--app-soft); margin-right: auto; }
+
 .overview-holdings-table {
   --el-table-bg-color: transparent;
   --el-table-tr-bg-color: transparent;
@@ -753,29 +814,7 @@ onMounted(() => {
 .overview-holdings-table :deep(.num-cell) { color: var(--app-text); }
 .overview-holdings-table :deep(.el-table__empty-text) { color: var(--app-soft); }
 
-/* ③ 组合脉搏 / 同步与备份：4 列 × 2 行 / 1 行 */
-.ov-brief {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
-}
-.ov-brief-k {
-  font-size: 12px;
-  color: var(--app-muted);
-  margin-bottom: 5px;
-}
-.ov-brief-v {
-  font-size: 16px;
-  font-weight: 640;
-  color: var(--app-text);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-/* 窄屏：卡片内栏位塌成一列，发丝线不能留在行尾 */
 @media (max-width: 1100px) {
-  /* 必须用和桌面同样的 [data-section=…] 选择器：否则特异性更低、覆盖不掉上面的规则 */
   [data-section="assets"] .overview-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   [data-section="assets"] .ov-metric:nth-child(odd) { border-left: 0; }
   [data-section="assets"] .ov-metric:nth-child(n + 3) { border-top: 1px solid var(--app-hairline); }
@@ -786,11 +825,9 @@ onMounted(() => {
     border-top: 1px solid var(--app-hairline);
     padding-top: 18px;
   }
-  .ov-brief { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 640px) {
   [data-section="assets"] .overview-metrics { grid-template-columns: minmax(0, 1fr); }
-  /* 单列时每格只在顶部留一条发丝线，左侧分隔线全部去掉（否则会挂在行首） */
   [data-section="assets"] .ov-metric + .ov-metric {
     border-left: 0;
     border-top: 1px solid var(--app-hairline);
@@ -801,10 +838,10 @@ onMounted(() => {
 }
 @media (prefers-reduced-motion: reduce) {
   .ov-btn,
-  .ov-todo-item { transition: none; }
+  .ov-todo-item,
+  .ov-mix-seg { transition: none; }
 }
 
-/* empty hint on overview */
 .overview-page :deep(.empty-hint) {
   background: color-mix(in srgb, var(--app-surface) 88%, var(--app-bg0));
   border-color: var(--app-border);
