@@ -139,6 +139,8 @@ const STUBS = {
   ElCollapseItem: ElCollapseItemStub,
   ElTable: ElTableStub,
   ElTableColumn: ElTableColumnStub,
+  ElRadioGroup: passthrough('ElRadioGroup'),
+  ElRadioButton: passthrough('ElRadioButton'),
 };
 
 function mountView(view, ctx) {
@@ -354,6 +356,26 @@ describe('DecisionTab 三组结构', () => {
     // 预警规则的新增/编辑入口也还在
     expect(findButton(host, '添加规则')).toBeTruthy();
     expect(findButton(host, '编辑')).toBeTruthy();
+
+    app.unmount();
+  });
+
+  it('持仓今日贡献默认以分歧横向柱状图渲染（中轴标尺 + 标的条形）', async () => {
+    const ctx = decisionCtx();
+    const { host, app } = mountView(DecisionTab, ctx);
+    await flush();
+
+    // 默认展示图表视图
+    expect(host.querySelector('.contrib-chart')).toBeTruthy();
+    expect(host.querySelector('.contrib-scale')).toBeTruthy();
+    expect(host.textContent).toContain('0 中轴');
+    expect(host.textContent).toContain('沪深300ETF');
+    expect(host.textContent).toContain('510300');
+
+    // 存在切换按钮
+    const text = host.textContent;
+    expect(text).toContain('图表');
+    expect(text).toContain('表格');
 
     app.unmount();
   });

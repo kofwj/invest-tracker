@@ -19,35 +19,32 @@
 
       <div class="group-block-title section-title">市场与结论</div>
 
-      <el-card shadow="never" class="merge-card highlight-card">
+      <el-card shadow="never" class="merge-card highlight-card market-hero-card">
         <template #header>
           <div class="card-head">
             <span class="section-title">今日看点</span>
             <span class="hint">人话结论，不是买卖指令</span>
           </div>
         </template>
+        <!-- 核心结论一句话横幅 (整合 headline) -->
+        <div class="hero-verdict-bar">
+          <span class="verdict-tag">结论</span>
+          <span class="verdict-text">{{ headline }}</span>
+        </div>
         <ul v-if="marketHighlights && marketHighlights.length" class="market-highlights">
           <li v-for="(line, idx) in marketHighlights" :key="idx">{{ line }}</li>
         </ul>
         <div v-else class="empty-line">暂无看点，点右上角刷新拉行情。</div>
         <div v-if="marketComparisons && marketComparisons.length" class="market-compare">
-          <div v-for="(c, i) in marketComparisons" :key="i">{{ c.text }}</div>
+          <span v-for="(c, i) in marketComparisons" :key="i" class="compare-pill">{{ c.text }}</span>
         </div>
       </el-card>
 
-      <el-alert
-        :title="headline"
-        type="info"
-        show-icon
-        :closable="false"
-        class="decision-headline"
-      />
-
-      <!-- 行情带：关键指标一行 + 破线摘要一行 -->
+      <!-- 行情带：关键指标一行 + 破线摘要一行（移除多余跳转按钮） -->
       <div class="market-band">
         <div class="band-row">
           <div class="band-label section-title">关键指标</div>
-          <!-- 12 个粗估指标：新版排版（发丝线简报网格），不再是一排卡片 -->
+          <!-- 8 个精炼指标：围绕今日行情与跑赢跑输展开，剔除与总览/配置重复的冗余字段 -->
           <div class="app-brief cols-4 band-brief">
             <div class="app-brief-cell">
               <div class="k">今日贡献粗估</div>
@@ -66,22 +63,6 @@
               <div class="v" :class="toneFromNum(vsA500Diff)">{{ vsA500Text }}</div>
             </div>
             <div class="app-brief-cell">
-              <div class="k">总资产</div>
-              <div class="v" :title="formatMoney(totalAssetsNow)">{{ formatMoney(totalAssetsNow) }}</div>
-            </div>
-            <div class="app-brief-cell">
-              <div class="k">权益仓位</div>
-              <div class="v" :class="equityTone">{{ equityPctText }}</div>
-            </div>
-            <div class="app-brief-cell">
-              <div class="k">纪律破线</div>
-              <div class="v" :class="breachCount ? 'warn' : 'ok'">{{ String(breachCount) }}</div>
-            </div>
-            <div class="app-brief-cell">
-              <div class="k">存款 30 天内到期</div>
-              <div class="v" :class="dueSoonCount ? 'warn' : ''">{{ `${dueSoonCount} 笔` }}</div>
-            </div>
-            <div class="app-brief-cell">
               <div class="k">今日最强</div>
               <div class="v" :class="toneFromNum(topMover?.day_contrib ?? topMover?.change_pct)" :title="topMoverTitle">{{ topMoverName }}</div>
             </div>
@@ -90,12 +71,12 @@
               <div class="v" :class="toneFromNum(bottomMover?.day_contrib ?? bottomMover?.change_pct)" :title="bottomMoverTitle">{{ bottomMoverName }}</div>
             </div>
             <div class="app-brief-cell">
-              <div class="k">启用预警</div>
-              <div class="v" :class="enabledAlertCount ? 'ok' : 'muted'">{{ `${enabledAlertCount} 条` }}</div>
-            </div>
-            <div class="app-brief-cell">
               <div class="k">指数情绪</div>
               <div class="v" :class="indexBreadthTone">{{ indexBreadthText }}</div>
+            </div>
+            <div class="app-brief-cell">
+              <div class="k">启用预警</div>
+              <div class="v" :class="enabledAlertCount ? 'ok' : 'muted'">{{ `${enabledAlertCount} 条` }}</div>
             </div>
           </div>
         </div>
@@ -110,13 +91,6 @@
           </ul>
           <el-button size="small" link type="primary" @click="goTab('allocation')">去结构与目标</el-button>
         </div>
-
-        <div class="decision-jumps">
-          <el-button size="small" @click="goTab('allocation')">去结构与目标</el-button>
-          <el-button size="small" @click="goTab('deposits')">去存款详情</el-button>
-          <el-button size="small" @click="goTab('performance')">去收益分析</el-button>
-          <el-button size="small" @click="goTab('holdings')">去持仓</el-button>
-        </div>
       </div>
     </section>
 
@@ -126,14 +100,72 @@
         <h2 id="decision-group-holdings" class="group-title">我的持仓今天怎么样</h2>
       </div>
 
-      <el-card shadow="never" class="merge-card">
+      <el-card shadow="never" class="merge-card contrib-card">
         <template #header>
           <div class="card-head">
-            <span class="section-title">持仓今日贡献（粗估）</span>
-            <span class="hint">最多 20 条 · 按绝对贡献排序</span>
+            <div>
+              <span class="section-title">持仓今日贡献（粗估）</span>
+              <span class="hint">按绝对贡献排序 · 中轴左负右正</span>
+            </div>
+            <div class="card-actions">
+              <el-radio-group v-model="contribViewMode" size="small">
+                <el-radio-button value="chart">📊 图表</el-radio-button>
+                <el-radio-button value="table">📋 表格</el-radio-button>
+              </el-radio-group>
+            </div>
           </div>
         </template>
-        <el-table :data="holdingsDayRows" stripe size="small" empty-text="暂无持仓或无法估算" v-loading="marketLoading" aria-label="持仓今日贡献">
+
+        <!-- 分歧水平条形图视图（默认） -->
+        <div v-if="contribViewMode === 'chart'" class="contrib-chart-view" v-loading="marketLoading">
+          <div v-if="!holdingsDayRows || !holdingsDayRows.length" class="empty-line">暂无持仓或无法估算</div>
+          <div v-else class="contrib-chart">
+            <div class="contrib-scale">
+              <span class="scale-left">← 下跌拖累</span>
+              <span class="scale-mid">0 中轴</span>
+              <span class="scale-right">上涨拉升 →</span>
+            </div>
+            <div
+              v-for="row in holdingsDayRows"
+              :key="row.code"
+              class="contrib-row"
+            >
+              <div class="contrib-info">
+                <span class="c-name" :title="row.name">{{ row.name || '—' }}</span>
+                <span class="c-code">{{ row.code }}</span>
+              </div>
+              <div class="contrib-track-wrap">
+                <div class="contrib-track">
+                  <div class="contrib-axis"></div>
+                  <div
+                    class="contrib-bar"
+                    :class="contribBarClass(row.day_contrib)"
+                    :style="contribBarStyle(row.day_contrib)"
+                  ></div>
+                </div>
+              </div>
+              <div class="contrib-nums">
+                <span class="c-contrib" :style="{ color: changeColor(row.day_contrib) }">
+                  {{ row.day_contrib == null ? '—' : formatMoney(row.day_contrib, 2, true) }}
+                </span>
+                <span class="c-pct" :style="{ color: changeColor(row.change_pct) }">
+                  {{ formatChangePct(row.change_pct) }}
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 详细表格视图（切换） -->
+        <el-table
+          v-else
+          :data="holdingsDayRows"
+          stripe
+          size="small"
+          empty-text="暂无持仓或无法估算"
+          v-loading="marketLoading"
+          aria-label="持仓今日贡献"
+        >
           <el-table-column prop="name" label="名称" min-width="110" show-overflow-tooltip />
           <el-table-column prop="code" label="代码" width="90" />
           <el-table-column label="市值" width="100" align="right" header-align="right">
@@ -634,6 +666,45 @@ const dayRows = computed(() => {
   const rows = holdingsDayRows?.value ?? holdingsDayRows ?? [];
   return Array.isArray(rows) ? rows : [];
 });
+
+const contribViewMode = ref('chart');
+
+const maxAbsContrib = computed(() => {
+  const rows = dayRows.value;
+  if (!rows.length) return 1;
+  const max = Math.max(...rows.map((r) => Math.abs(Number(r.day_contrib || 0))));
+  return max > 0 ? max : 1;
+});
+
+function contribBarClass(contrib) {
+  const n = Number(contrib || 0);
+  if (n > 0) return 'is-up';
+  if (n < 0) return 'is-down';
+  return 'is-flat';
+}
+
+function contribBarStyle(contrib) {
+  const n = Number(contrib || 0);
+  const ratio = Math.min(Math.abs(n) / maxAbsContrib.value, 1);
+  const widthPct = Math.max(ratio * 48, 1.5);
+  if (n > 0) {
+    return {
+      left: '50%',
+      width: `${widthPct.toFixed(1)}%`,
+    };
+  }
+  if (n < 0) {
+    return {
+      right: '50%',
+      width: `${widthPct.toFixed(1)}%`,
+    };
+  }
+  return {
+    left: 'calc(50% - 1px)',
+    width: '2px',
+  };
+}
+
 const withContrib = computed(() => dayRows.value.filter((r) => r && r.day_contrib != null));
 const topMover = computed(() => {
   if (!withContrib.value.length) return null;
@@ -917,12 +988,158 @@ onMounted(() => {
 .decision-collapse :deep(.el-collapse-item__wrap) { border: none; background: transparent; }
 .decision-collapse :deep(.el-collapse-item__content) { padding: 14px 2px 2px; }
 .observe-body .merge-card:last-child { margin-bottom: 0; }
-.decision-headline { margin-bottom: 12px; }
 .merge-card { margin-bottom: 14px; }
 .highlight-card {
   border-color: color-mix(in srgb, var(--app-primary) 28%, var(--app-border));
   background:
     linear-gradient(180deg, color-mix(in srgb, var(--app-primary) 6%, var(--app-surface)), var(--app-surface));
+}
+.market-hero-card {
+  border-radius: 12px;
+}
+.hero-verdict-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: color-mix(in srgb, var(--app-primary) 10%, var(--app-surface));
+  border: 1px solid color-mix(in srgb, var(--app-primary) 25%, var(--app-border));
+  border-radius: 8px;
+  padding: 8px 12px;
+  margin-bottom: 12px;
+}
+.verdict-tag {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: var(--app-primary);
+  color: #fff;
+  flex: 0 0 auto;
+}
+.verdict-text {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--app-text);
+  line-height: 1.4;
+}
+.compare-pill {
+  display: inline-block;
+  padding: 2px 8px;
+  margin-right: 8px;
+  margin-bottom: 4px;
+  border-radius: 6px;
+  background: var(--app-surface-2, rgba(125, 125, 125, 0.08));
+  border: 1px solid var(--app-border);
+  font-size: 12px;
+  color: var(--app-text);
+}
+.contrib-card {
+  border-radius: 12px;
+}
+.contrib-chart-view {
+  min-height: 100px;
+}
+.contrib-chart {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 6px 0;
+}
+.contrib-scale {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--app-muted);
+  padding: 0 100px 4px 120px;
+  border-bottom: 1px dashed var(--app-border);
+  margin-bottom: 4px;
+}
+.scale-left { color: var(--app-down); }
+.scale-mid { color: var(--app-soft); }
+.scale-right { color: var(--app-up); }
+.contrib-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 5px 6px;
+  border-radius: 6px;
+  transition: background 0.15s ease;
+}
+.contrib-row:hover {
+  background: color-mix(in srgb, var(--app-primary) 5%, var(--app-surface-2, rgba(125, 125, 125, 0.05)));
+}
+.contrib-info {
+  width: 120px;
+  flex: 0 0 120px;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.c-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--app-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.c-code {
+  font-size: 11px;
+  color: var(--app-soft);
+  font-family: var(--font-mono, monospace);
+}
+.contrib-track-wrap {
+  flex: 1 1 auto;
+  position: relative;
+  min-width: 120px;
+}
+.contrib-track {
+  position: relative;
+  height: 16px;
+  background: color-mix(in srgb, var(--app-border) 40%, transparent);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.contrib-axis {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  background: var(--app-border);
+  z-index: 2;
+}
+.contrib-bar {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  border-radius: 6px;
+  transition: width 0.3s ease;
+}
+.contrib-bar.is-up {
+  background: var(--app-up);
+}
+.contrib-bar.is-down {
+  background: var(--app-down);
+}
+.contrib-bar.is-flat {
+  background: var(--app-soft);
+}
+.contrib-nums {
+  width: 110px;
+  flex: 0 0 110px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  font-variant-numeric: tabular-nums;
+}
+.c-contrib {
+  font-size: 13px;
+  font-weight: 700;
+}
+.c-pct {
+  font-size: 11px;
+  font-weight: 500;
 }
 .section-title { font-size: 15px; font-weight: 700; color: var(--app-text); }
 .hint { font-size: 12px; color: var(--app-soft); margin-top: 2px; }
@@ -938,12 +1155,6 @@ onMounted(() => {
   gap: 8px;
   align-items: center;
   flex-wrap: wrap;
-}
-.decision-jumps {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-  margin-top: 4px;
 }
 .market-highlights {
   margin: 0;
@@ -1004,5 +1215,18 @@ onMounted(() => {
   .band-row { flex-wrap: wrap; }
   .band-brief { width: 100%; }
   .breach-inline { width: 100%; }
+}
+@media (max-width: 640px) {
+  .contrib-scale {
+    padding: 0 70px 4px 80px;
+  }
+  .contrib-info {
+    width: 80px;
+    flex: 0 0 80px;
+  }
+  .contrib-nums {
+    width: 70px;
+    flex: 0 0 70px;
+  }
 }
 </style>
