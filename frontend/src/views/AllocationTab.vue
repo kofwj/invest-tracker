@@ -7,6 +7,31 @@
       <el-button size="small" type="primary" :loading="draftsGenerating" @click="onGenerateDrafts">建议→草稿</el-button>
     </template>
 
+    <!-- 结构速览带：一眼看清权益/防守/现金占比 -->
+    <div class="alloc-mix-strip" role="progressbar" aria-label="大类资产实际占比分布">
+      <div
+        class="alloc-mix-seg is-equity"
+        :style="{ width: `${Math.max(Number(displayEquityPct || 0), 0)}%` }"
+        :title="`权益类 ${Number(displayEquityPct || 0).toFixed(1)}%`"
+      >
+        <span v-if="Number(displayEquityPct || 0) >= 12" class="mix-seg-text">权益 {{ Number(displayEquityPct || 0).toFixed(0) }}%</span>
+      </div>
+      <div
+        class="alloc-mix-seg is-defensive"
+        :style="{ width: `${Math.max(Number(displayDefensivePct || 0), 0)}%` }"
+        :title="`防守类 ${Number(displayDefensivePct || 0).toFixed(1)}%`"
+      >
+        <span v-if="Number(displayDefensivePct || 0) >= 12" class="mix-seg-text">防守 {{ Number(displayDefensivePct || 0).toFixed(0) }}%</span>
+      </div>
+      <div
+        class="alloc-mix-seg is-cash"
+        :style="{ width: `${Math.max(100 - Number(displayEquityPct || 0) - Number(displayDefensivePct || 0), 0)}%` }"
+        :title="`现金/其他 ${(100 - Number(displayEquityPct || 0) - Number(displayDefensivePct || 0)).toFixed(1)}%`"
+      >
+        <span v-if="(100 - Number(displayEquityPct || 0) - Number(displayDefensivePct || 0)) >= 12" class="mix-seg-text">其他</span>
+      </div>
+    </div>
+
     <!-- 四个数：一行、发丝线分格（新版排版） -->
     <div class="app-stat-row cols-4">
       <div class="app-stat-cell">
@@ -1145,6 +1170,40 @@ watch(
 }
 .satellite-name { font-weight: 600; }
 .satellite-nums { color: var(--app-muted); text-align: right; font-variant-numeric: tabular-nums; }
+/* 顶部资产大类结构分布条 */
+.alloc-mix-strip {
+  display: flex;
+  height: 12px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--app-border);
+  margin-bottom: 12px;
+}
+.alloc-mix-seg {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: width 0.3s ease;
+  min-width: 2px;
+}
+.alloc-mix-seg.is-equity {
+  background: var(--app-up, #eb5757);
+}
+.alloc-mix-seg.is-defensive {
+  background: var(--app-primary, #3b82f6);
+}
+.alloc-mix-seg.is-cash {
+  background: var(--app-down, #27ae60);
+}
+.mix-seg-text {
+  font-size: 10px;
+  font-weight: 700;
+  color: #fff;
+  white-space: nowrap;
+  line-height: 1;
+  padding: 0 4px;
+}
 .gap-row-head {
   display: flex;
   justify-content: space-between;
@@ -1158,12 +1217,16 @@ watch(
 .gap-nums { font-weight: 500; color: var(--app-muted); font-size: 12px; }
 .issue-list, .homo-list { display: grid; gap: 10px; }
 .issue-item, .homo-item {
-  padding: 10px 12px;
+  padding: 10px 14px;
   border-radius: 10px;
   border: 1px solid var(--app-border);
-  background: color-mix(in srgb, var(--app-surface) 88%, var(--app-bg0));
+  border-left: 4px solid var(--app-info);
+  background: color-mix(in srgb, var(--app-surface) 92%, var(--app-bg0));
 }
-.issue-item.lv-warning { border-color: color-mix(in srgb, var(--app-warn) 45%, var(--app-border)); }
+.issue-item.lv-warning {
+  border-color: color-mix(in srgb, var(--app-warn) 35%, var(--app-border));
+  border-left-color: var(--app-warn);
+}
 .issue-head, .homo-head {
   display: flex;
   justify-content: space-between;
@@ -1184,12 +1247,16 @@ watch(
 }
 .breach-list { display: grid; gap: 10px; }
 .breach-item {
-  padding: 10px 12px;
+  padding: 10px 14px;
   border-radius: 10px;
   border: 1px solid var(--app-border);
-  background: color-mix(in srgb, var(--app-surface) 88%, var(--app-bg0));
+  border-left: 4px solid var(--app-info);
+  background: color-mix(in srgb, var(--app-surface) 92%, var(--app-bg0));
 }
-.breach-item.lv-warning { border-color: color-mix(in srgb, var(--app-warn) 40%, var(--app-border)); }
+.breach-item.lv-warning {
+  border-color: color-mix(in srgb, var(--app-warn) 35%, var(--app-border));
+  border-left-color: var(--app-warn);
+}
 .breach-head {
   display: flex;
   justify-content: space-between;
@@ -1223,5 +1290,9 @@ watch(
   .merge-grid { grid-template-columns: 1fr; }
   .preset-row { flex-direction: column; align-items: stretch; }
   .preset-seg { width: 100%; }
+}
+@media (max-width: 640px) {
+  .alloc-mix-strip { height: 10px; }
+  .mix-seg-text { display: none; }
 }
 </style>
