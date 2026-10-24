@@ -154,7 +154,7 @@ bash scripts/build-desktop.sh     # 产物在 src-tauri/target/release/bundle/
 |------|------|------|----------|
 | **总览** | **今日总览** | `/` | 今天赚了多少 / 本月 / 今年 + 待办；资产分布与仓位比例；净值曲线；总资产校准状态提醒 |
 | **日常** | **持仓明细** | `/holdings` | 当前持仓、成本与浮盈、持仓校正、手动改价；**点标的名看 K 线与基本面**；顶部「除权除息日历」列近 30 天排期 |
-| | **交易录入** | `/transactions` | 买入 / 卖出 / 分红 / 草稿确认入账（草稿确认前绝自动动账） |
+| | **交易录入** | `/transactions` | 买入 / 卖出 / 分红 / 草稿确认入账（草稿确认前绝不自动动账） |
 | | **银行存款** | `/deposits` | 存款明细、到期分布；预计年利息 / 到期前利息 / 整期利息 |
 | | **券商对账** | `/broker` | 导入券商持仓表 → 差异对比 → 确认后写入持仓校正（留存历史记录） |
 | **分析** | **今天该看** | `/decision` | 市场结论、持仓今日贡献、破线条数、自选观察与预警 |
@@ -232,6 +232,25 @@ bash scripts/build-desktop.sh     # 产物在 src-tauri/target/release/bundle/
 - **对内逾期检查**：挂在 `/cron/notify-events` 上，超时自动走消息推送的 `ops` 通道报警，**无需改动 crontab**。运维页顶部实时标色。
 - **对外 dead-man 报警**：成功时 ping `HEARTBEAT_<JOB>_URL`（如 healthchecks.io），失败刻意不 ping，整机宕机外部监控也会超时自报警。
 
+```env
+HEARTBEAT_BACKUP_URL=https://hc-ping.com/xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
+HEARTBEAT_SYNC_PRICES_URL=
+HEARTBEAT_SNAPSHOT_URL=
+# 阈值覆盖（小时）：HEARTBEAT_<JOB>_MAX_AGE_HOURS
+```
+
+脚本上报走 `POST /cron/heartbeat`（复用 `CRON_API_TOKEN`），没有 token 时打一行 `heartbeat skip` 跳过，不影响备份本身。
+
+### 7. 存款利息
+
+单利、365 天。
+
+| 字段 | 含义 |
+|------|------|
+| 预计年利息 | 本金 × 年利率 |
+| 到期前利息 | 本金 × 利率 × 剩余天数 / 365；已到期为 0 |
+| 整期利息 | 起存日 → 到期日；缺起存日显示 — |
+
 ---
 
 ## 诚实的局限
@@ -269,6 +288,19 @@ git pull origin deploy/vps
 # 每日 02:15 账本自动备份与心跳上报
 15 2  * * *   /path/to/invest-tracker/scripts/backup_daily.sh >> /path/to/invest-tracker/backups/backup_daily.log 2>&1
 ```
+
+常用开关：`--snapshot`、`--check-alerts`、`--notify-alerts`、`--notify-events`、`--force-snapshot`。
+登录 Bearer **不能**调 `/cron/*`；cron token **不能**调用户接口。配好 token 后，手动试跑日志里应出现 `cron-http sync ok`。
+
+---
+
+## 消息推送
+
+只发短通知（飞书 / 钉钉 / 企微 / Telegram）。优先在 **设置 → 消息推送** 填密钥（存库，不回填明文；留空=不改，勾清除=删库值），`.env` 的 `NOTIFY_*` 只作服务器兜底。
+
+- 飞书支持 **Webhook**（机器人）或 **自建应用**（app_id + app_secret + 接收人 open_id）；配了自建应用就忽略 Webhook。
+- 事件：价格预警、晚间简报、存款到期、纪律破线、运维（含流水线逾期）、试推。
+- 除权除息提醒复用「存款到期」通道：前 7 天内与过期 7 天内每天最多一条；抓取失败只标记状态、不清空已存事件。
 
 ---
 
@@ -325,6 +357,17 @@ bash scripts/check.sh                             # All checks passed
 | [src-tauri/tauri.conf.json](src-tauri/tauri.conf.json) | `"version": "1.7.3"` | 桌面安装包版本 |
 | [src-tauri/Cargo.toml](src-tauri/Cargo.toml) | `version = "1.7.3"` | Rust crate 版本 |
 | [src-tauri/Cargo.lock](src-tauri/Cargo.lock) | `version = "1.7.3"` (`invest-tracker`) | 保证 `cargo check --locked` 通过 |
+
+前两处被 `frontend/tests/pwa-static.test.js` 逐字比对；`Cargo.lock` 只改 `invest-tracker` 那条的 inline `version`，不用整库 `cargo update`。功能提交**不**顺手 bump 版本，发版单独一个 `chore(release)` 提交：
+
+```bash
+git commit -am "chore(release): X.Y.Z" && git tag -a vX.Y.Z -m "vX.Y.Z"
+git push origin main && git push origin vX.Y.Z
+gh release create vX.Y.Z --title "vX.Y.Z — 一句话标题" --notes-file /tmp/notes.md
+git push origin main:deploy/vps          # 生产分支快进
+```
+
+桌面包每次发版重新 `bash scripts/build-desktop.sh`，再 `gh release upload vX.Y.Z <dmg 路径>`。
 
 ---
 
