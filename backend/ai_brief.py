@@ -17,7 +17,7 @@ try:
     from .cash import set_setting
     from .database import LOCAL_TZ, local_today_iso
     from .discipline import build_discipline_report
-    from .market import _holding_price_map, _portfolio_day_pnl, build_market_summary
+    from .market import _holding_price_map, _portfolio_day_pnl, _today_trade_pnl, build_market_summary
     from .reason_cache import (
         NOTICE_REFILL_HOUR,
         NOTICE_REFILL_MINUTE,
@@ -31,7 +31,7 @@ except ImportError:
     from cash import set_setting
     from database import LOCAL_TZ, local_today_iso
     from discipline import build_discipline_report
-    from market import _holding_price_map, _portfolio_day_pnl, build_market_summary
+    from market import _holding_price_map, _portfolio_day_pnl, _today_trade_pnl, build_market_summary
     from reason_cache import (
         NOTICE_REFILL_HOUR,
         NOTICE_REFILL_MINUTE,
@@ -209,7 +209,12 @@ def assemble_brief_payload(conn, *, as_of: Optional[str] = None) -> Dict[str, An
 
     amount = 0.0
     try:
-        amount = float(_portfolio_day_pnl(holding_map).get("amount") or 0)
+        amount = float(
+            _portfolio_day_pnl(
+                holding_map, _today_trade_pnl(conn, holding_map, today)
+            ).get("amount")
+            or 0
+        )
     except Exception:
         logger.exception("assemble_brief_payload: day pnl failed")
         try:

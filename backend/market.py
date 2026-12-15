@@ -640,11 +640,81 @@ def _holding_price_map(conn) -> Dict[str, Dict[str, Any]]:
     return out
 
 
-def _portfolio_day_pnl(holding_map: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
+def _today_trade_pnl(
+    conn,
+    holding_map: Dict[str, Dict[str, Any]],
+    today_iso: str,
+) -> Dict[str, float]:
+    """当日买卖相对昨收的已实现盈亏（券商「今日盈亏」口径）。
+
+    持仓市值变动只算收盘还拿着的份额；上午卖掉的部分相对昨收锁定了多少、
+    当天买入相对昨收多付/少付了多少，都不在里面，卖出日会系统性低估。
+    卖出：(amount - fee) - 数量x昨收；买入：数量x昨收 - (amount + fee)。
+    分红不计（到账日与除息日错位，计入会让到账日虚高）。
+    场外基金（f 前缀）没有昨收行情、净值滞后一天，跳过不猜。
+    """
+    try:
+        rows = conn.execute(
+            "SELECT code, direction, quantity, amount, fee FROM transactions "
+            "WHERE date = ? AND direction IN ('买入', '卖出')",
+            (today_iso,),
+        ).fetchall()
+    except Exception:
+        logger.warning("读取当日交易失败", exc_info=True)
+        return {}
+    trades = [_row_to_dict(r) for r in rows]
+    if not trades:
+        return {}
+    prev_map: Dict[str, float] = {}
+    missing: List[str] = []
+    for t in trades:
+        code = str(t.get("code") or "").strip()
+        if not code or code.startswith("f"):
+            continue
+        prev = (holding_map.get(code) or {}).get("prev_close")
+        if prev and float(prev) > 0:
+            prev_map[code] = float(prev)
+        elif code not in missing:
+            missing.append(code)
+    if missing:
+        try:
+            quotes = fetch_eastmoney_quotes(missing)
+        except Exception:
+            logger.warning("拉取当日交易标的昨收失败", exc_info=True)
+            quotes = {}
+        for code in missing:
+            prev = (quotes.get(code) or {}).get("prev_close")
+            if prev and float(prev) > 0:
+                prev_map[code] = float(prev)
+    out: Dict[str, float] = {}
+    for t in trades:
+        code = str(t.get("code") or "").strip()
+        prev = prev_map.get(code)
+        if not code or not prev:
+            continue
+        qty = float(t.get("quantity") or 0)
+        amount = float(t.get("amount") or 0)
+        fee = float(t.get("fee") or 0)
+        if qty <= 0:
+            continue
+        if t.get("direction") == "卖出":
+            pnl = (amount - fee) - qty * prev
+        else:
+            pnl = qty * prev - (amount + fee)
+        out[code] = out.get(code, 0.0) + pnl
+    return out
+
+
+def _portfolio_day_pnl(
+    holding_map: Dict[str, Dict[str, Any]],
+    trade_pnl: Optional[Dict[str, float]] = None,
+) -> Dict[str, Any]:
     """组合当日盈亏：Σ(现价 − 昨收) × 数量，以及相对昨收市值的百分比。
 
     与"持仓浮盈"（对**成本**）严格区分 —— 这个只衡量**今天**的变动，是盘中
     波动提醒的基准。缺昨收的持仓直接跳过（取不到就不猜，宁可少算也不错算）。
+    trade_pnl 为当日买卖相对昨收的已实现盈亏（_today_trade_pnl），一并计入，
+    否则卖出日会把上午锁定的收益漏掉。
     """
     pnl = 0.0
     base = 0.0
@@ -656,6 +726,8 @@ def _portfolio_day_pnl(holding_map: Dict[str, Dict[str, Any]]) -> Dict[str, Any]
             continue
         base += float(prev) * qty
         pnl += (float(price) - float(prev)) * qty
+    if trade_pnl:
+        pnl += sum(float(v or 0) for v in trade_pnl.values())
     return {
         "amount": pnl,
         "base": base,
@@ -824,14 +896,26 @@ def build_market_summary(conn) -> Dict[str, Any]:
             )
 
     holding_map = _holding_price_map(conn)
+    trade_pnl = _today_trade_pnl(conn, holding_map, now.date().isoformat())
     contrib_rows = []
     today_contrib = 0.0
     for code, h in holding_map.items():
         chg = h.get("change_pct")
-        mv = float(h["quantity"]) * float(h["price"] or 0)
+        qty = float(h["quantity"] or 0)
+        price = float(h["price"] or 0)
+        prev = h.get("prev_close")
+        mv = qty * price
         day_pnl = None
-        if chg is not None and mv:
-            day_pnl = mv * (float(chg) / 100.0)
+        if prev and float(prev) > 0 and price:
+            day_pnl = qty * (price - float(prev))
+        elif chg is not None and mv and (100.0 + float(chg)) != 0:
+            # mv 是现价市值、涨跌幅相对昨收，精确式为 mv*chg/(100+chg)，
+            # 直接 mv*chg/100 会在涨跌日系统性偏差。
+            day_pnl = mv * (float(chg) / (100.0 + float(chg)))
+        realized = trade_pnl.get(code)
+        if realized is not None:
+            day_pnl = (day_pnl or 0.0) + realized
+        if day_pnl is not None:
             today_contrib += day_pnl
         contrib_rows.append(
             {
@@ -842,7 +926,36 @@ def build_market_summary(conn) -> Dict[str, Any]:
                 "change_pct": None if chg is None else round(float(chg), 4),
                 "prev_close": h.get("prev_close"),
                 "day_contrib": None if day_pnl is None else round(day_pnl, 2),
+                "day_trade_pnl": None if realized is None else round(realized, 2),
                 "source": h["source"],
+            }
+        )
+    # 当日清仓（收盘已无持仓）的标的也要进贡献表，否则卖出收益无处落。
+    for code, realized in trade_pnl.items():
+        if code in holding_map:
+            continue
+        name = code
+        try:
+            name_row = conn.execute(
+                "SELECT name FROM transactions WHERE code = ? ORDER BY id DESC LIMIT 1",
+                (code,),
+            ).fetchone()
+            if name_row:
+                name = _row_to_dict(name_row).get("name") or code
+        except Exception:
+            logger.warning("查询清仓标的名称失败", exc_info=True)
+        today_contrib += realized
+        contrib_rows.append(
+            {
+                "code": code,
+                "name": name,
+                "market_value": 0.0,
+                "price": None,
+                "change_pct": None,
+                "prev_close": None,
+                "day_contrib": round(realized, 2),
+                "day_trade_pnl": round(realized, 2),
+                "source": "trade",
             }
         )
     contrib_rows.sort(key=lambda r: abs(r.get("day_contrib") or 0), reverse=True)
@@ -1082,7 +1195,10 @@ def check_alerts(
                 logger.warning("拉取指数 %s 行情失败", code, exc_info=True)
 
     holding_map = _holding_price_map(conn)
-    portfolio = _portfolio_day_pnl(holding_map)
+    portfolio = _portfolio_day_pnl(
+        holding_map,
+        _today_trade_pnl(conn, holding_map, datetime.now(LOCAL_TZ).date().isoformat()),
+    )
     triggered = []
     skipped_cooldown = []
     # 取不到数据而没被评估的规则要留痕：否则 checked_count 照算、triggered 为空，
