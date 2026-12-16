@@ -432,3 +432,14 @@ def test_run_budget_stops_generating(app_module):
             assert mock_call.call_count == 0
 
     assert note == "格力电器今天跌幅超过阈值。"
+
+
+def test_portfolio_direction_counts_today_realized_trades(app_module):
+    """卖出日已实现盈利为正、剩余持仓微跌 → 方向 up，与总览/简报同一口径。"""
+    from ai_alert import _portfolio_direction
+
+    holding_map = {"600000": {"code": "600000", "price": 10.0, "prev_close": 10.1, "quantity": 100.0}}
+    # 只看持仓：-10 / 1010 → down
+    assert _portfolio_direction(holding_map) == "down"
+    # 加上当日卖出已实现 +5000（基数 5000）：+4990 / 6010 → up
+    assert _portfolio_direction(holding_map, {"600001": 5000.0}, 5000.0) == "up"

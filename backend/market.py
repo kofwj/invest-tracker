@@ -15,10 +15,12 @@ from typing import Any, Dict, List, Optional, Tuple
 
 try:
     from .database import LOCAL_TZ
+    from .holding_calculator import normalized_transaction_cash
     from .portfolio_totals import compute_portfolio_totals
     from .price_sync import fetch_eastmoney_quotes, symbol_from_secid
 except ImportError:
     from database import LOCAL_TZ
+    from holding_calculator import normalized_transaction_cash
     from portfolio_totals import compute_portfolio_totals
     from price_sync import fetch_eastmoney_quotes, symbol_from_secid
 
@@ -640,31 +642,40 @@ def _holding_price_map(conn) -> Dict[str, Dict[str, Any]]:
     return out
 
 
-def _today_trade_pnl(
+def _today_trade_stats(
     conn,
     holding_map: Dict[str, Dict[str, Any]],
     today_iso: str,
-) -> Dict[str, float]:
-    """当日买卖相对昨收的已实现盈亏（券商「今日盈亏」口径）。
+) -> Dict[str, Any]:
+    """当日买卖相对昨收的已实现盈亏 + 当日卖出份额的昨收价值。
 
     持仓市值变动只算收盘还拿着的份额；上午卖掉的部分相对昨收锁定了多少、
     当天买入相对昨收多付/少付了多少，都不在里面，卖出日会系统性低估。
-    卖出：(amount - fee) - 数量x昨收；买入：数量x昨收 - (amount + fee)。
+    卖出：净到手现金 - 数量x昨收；买入：数量x昨收 - 含费成本。
+    现金额统一走 normalized_transaction_cash()：库里的 amount 两种口径并存
+    （有的已含手续费，有的还是 gross），直接用 amount ± fee 会把手续费多算一次。
     分红不计（到账日与除息日错位，计入会让到账日虚高）。
     场外基金（f 前缀）没有昨收行情、净值滞后一天，跳过不猜。
+
+    返回 {"pnl": {code: 盈亏}, "base": 只含卖出份额的昨收价值}：
+    base 只加**卖出**份额 —— holding_map 的 quantity 是收盘持仓数，当日买入的
+    份额已经在里面，再加一遍等于把买入算两次（重仓买入日涨跌幅会被腰斩）。
+    加回卖出份额后：持仓昨收市值 + base =（昨日持仓 + 当日买入）x 昨收，
+    只买、只卖、清仓、同日买卖都恰好只算一次。
     """
+    empty: Dict[str, Any] = {"pnl": {}, "base": 0.0}
     try:
         rows = conn.execute(
-            "SELECT code, direction, quantity, amount, fee FROM transactions "
+            "SELECT code, direction, quantity, price, amount, fee FROM transactions "
             "WHERE date = ? AND direction IN ('买入', '卖出')",
             (today_iso,),
         ).fetchall()
     except Exception:
         logger.warning("读取当日交易失败", exc_info=True)
-        return {}
+        return empty
     trades = [_row_to_dict(r) for r in rows]
     if not trades:
-        return {}
+        return empty
     prev_map: Dict[str, float] = {}
     missing: List[str] = []
     for t in trades:
@@ -687,34 +698,60 @@ def _today_trade_pnl(
             if prev and float(prev) > 0:
                 prev_map[code] = float(prev)
     out: Dict[str, float] = {}
+    base = 0.0
     for t in trades:
         code = str(t.get("code") or "").strip()
         prev = prev_map.get(code)
         if not code or not prev:
             continue
         qty = float(t.get("quantity") or 0)
-        amount = float(t.get("amount") or 0)
-        fee = float(t.get("fee") or 0)
         if qty <= 0:
             continue
-        if t.get("direction") == "卖出":
-            pnl = (amount - fee) - qty * prev
+        direction = t.get("direction")
+        cash = normalized_transaction_cash(
+            direction,
+            qty,
+            t.get("price"),
+            t.get("amount"),
+            t.get("fee"),
+        )
+        if direction == "卖出":
+            pnl = cash - qty * prev
         else:
-            pnl = qty * prev - (amount + fee)
+            pnl = qty * prev - cash
         out[code] = out.get(code, 0.0) + pnl
-    return out
+        if direction == "卖出":
+            base += qty * prev
+    return {"pnl": out, "base": base}
+
+
+def _today_trade_pnl(
+    conn,
+    holding_map: Dict[str, Dict[str, Any]],
+    today_iso: str,
+) -> Dict[str, float]:
+    """只要当日买卖的已实现盈亏（口径见 _today_trade_stats）。"""
+    return _today_trade_stats(conn, holding_map, today_iso).get("pnl") or {}
 
 
 def _portfolio_day_pnl(
     holding_map: Dict[str, Dict[str, Any]],
     trade_pnl: Optional[Dict[str, float]] = None,
+    trade_base: float = 0.0,
 ) -> Dict[str, Any]:
-    """组合当日盈亏：Σ(现价 − 昨收) × 数量，以及相对昨收市值的百分比。
+    """组合当日盈亏，以及相对「共同分母」的百分比。
 
+    分子 = Σ(现价 − 昨收) × 持仓数量 + 当日买卖已实现盈亏（_today_trade_stats）。
+    分母 = 现存持仓昨收市值 + 当日卖出份额的昨收价值
+    （等价于 昨日持仓昨收市值 + 当日买入份额的昨收价值）。
+    只加回卖出份额，是因为持仓数量是收盘数、当日买入已在其中，再加一次会把
+    买入份额算两遍（昨日空仓今天买满一成、涨 10% 会被报成 5%）。
+    只拿当前持仓市值当分母时，清仓/大额调仓日分子含已经不在持仓里的盈亏、
+    分母反而变小，百分比会被系统性放大；而且和总览页会各算各的。
     与"持仓浮盈"（对**成本**）严格区分 —— 这个只衡量**今天**的变动，是盘中
-    波动提醒的基准。缺昨收的持仓直接跳过（取不到就不猜，宁可少算也不错算）。
-    trade_pnl 为当日买卖相对昨收的已实现盈亏（_today_trade_pnl），一并计入，
-    否则卖出日会把上午锁定的收益漏掉。
+    波动提醒、AI brief、总览页共用的那一把尺子。
+    缺昨收的持仓直接跳过（取不到就不猜，宁可少算也不错算）；没有昨收但有
+    涨跌幅的，按精确式 mv*chg/(100+chg) 反推，与总览逐项贡献表保持同一算法。
     """
     pnl = 0.0
     base = 0.0
@@ -722,12 +759,22 @@ def _portfolio_day_pnl(
         prev = h.get("prev_close")
         price = h.get("price")
         qty = float(h.get("quantity") or 0)
-        if not prev or float(prev) <= 0 or not price or qty <= 0:
+        if qty <= 0 or not price or float(price) <= 0:
             continue
-        base += float(prev) * qty
-        pnl += (float(price) - float(prev)) * qty
+        if prev and float(prev) > 0:
+            base += float(prev) * qty
+            pnl += (float(price) - float(prev)) * qty
+            continue
+        chg = h.get("change_pct")
+        if chg is None or (100.0 + float(chg)) == 0:
+            continue
+        mv = float(price) * qty
+        base += mv * 100.0 / (100.0 + float(chg))
+        pnl += mv * (float(chg) / (100.0 + float(chg)))
     if trade_pnl:
         pnl += sum(float(v or 0) for v in trade_pnl.values())
+    if trade_base:
+        base += float(trade_base or 0)
     return {
         "amount": pnl,
         "base": base,
@@ -896,9 +943,10 @@ def build_market_summary(conn) -> Dict[str, Any]:
             )
 
     holding_map = _holding_price_map(conn)
-    trade_pnl = _today_trade_pnl(conn, holding_map, now.date().isoformat())
+    trade_stats = _today_trade_stats(conn, holding_map, now.date().isoformat())
+    trade_pnl = trade_stats.get("pnl") or {}
+    trade_base = float(trade_stats.get("base") or 0)
     contrib_rows = []
-    today_contrib = 0.0
     for code, h in holding_map.items():
         chg = h.get("change_pct")
         qty = float(h["quantity"] or 0)
@@ -915,8 +963,6 @@ def build_market_summary(conn) -> Dict[str, Any]:
         realized = trade_pnl.get(code)
         if realized is not None:
             day_pnl = (day_pnl or 0.0) + realized
-        if day_pnl is not None:
-            today_contrib += day_pnl
         contrib_rows.append(
             {
                 "code": code,
@@ -944,7 +990,6 @@ def build_market_summary(conn) -> Dict[str, Any]:
                 name = _row_to_dict(name_row).get("name") or code
         except Exception:
             logger.warning("查询清仓标的名称失败", exc_info=True)
-        today_contrib += realized
         contrib_rows.append(
             {
                 "code": code,
@@ -964,9 +1009,13 @@ def build_market_summary(conn) -> Dict[str, Any]:
     hs300 = next((i for i in indices if i["code"] == "000300"), None)
     a500 = next((i for i in indices if i["code"] == "000510"), None)
     market_mv = float(totals.get("total_market_value") or 0)
-    portfolio_chg = None
-    if market_mv > 0 and any(r.get("day_contrib") is not None for r in contrib_rows):
-        portfolio_chg = (today_contrib / market_mv) * 100.0
+    # 组合当日盈亏/涨跌幅只有一把尺子：_portfolio_day_pnl
+    # （分母 = 现存持仓昨收市值 + 当日卖出份额的昨收价值）。
+    # 这里不要再用 today_contrib / market_mv 另算一个：清仓、大额调仓日分母变小、
+    # 百分比被放大，而且会和盘中提醒、AI brief 的数字打架。
+    portfolio = _portfolio_day_pnl(holding_map, trade_pnl, trade_base)
+    today_contrib = float(portfolio.get("amount") or 0.0)
+    portfolio_chg = portfolio.get("change_pct")
 
     hs300_chg = None if not hs300 or hs300.get("change_pct") is None else float(hs300["change_pct"])
     a500_chg = None if not a500 or a500.get("change_pct") is None else float(a500["change_pct"])
@@ -1195,9 +1244,11 @@ def check_alerts(
                 logger.warning("拉取指数 %s 行情失败", code, exc_info=True)
 
     holding_map = _holding_price_map(conn)
+    trade_stats = _today_trade_stats(conn, holding_map, datetime.now(LOCAL_TZ).date().isoformat())
     portfolio = _portfolio_day_pnl(
         holding_map,
-        _today_trade_pnl(conn, holding_map, datetime.now(LOCAL_TZ).date().isoformat()),
+        trade_stats.get("pnl") or {},
+        float(trade_stats.get("base") or 0),
     )
     triggered = []
     skipped_cooldown = []

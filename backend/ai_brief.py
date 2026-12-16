@@ -17,7 +17,7 @@ try:
     from .cash import set_setting
     from .database import LOCAL_TZ, local_today_iso
     from .discipline import build_discipline_report
-    from .market import _holding_price_map, _portfolio_day_pnl, _today_trade_pnl, build_market_summary
+    from .market import _holding_price_map, _portfolio_day_pnl, _today_trade_stats, build_market_summary
     from .reason_cache import (
         NOTICE_REFILL_HOUR,
         NOTICE_REFILL_MINUTE,
@@ -31,7 +31,7 @@ except ImportError:
     from cash import set_setting
     from database import LOCAL_TZ, local_today_iso
     from discipline import build_discipline_report
-    from market import _holding_price_map, _portfolio_day_pnl, _today_trade_pnl, build_market_summary
+    from market import _holding_price_map, _portfolio_day_pnl, _today_trade_stats, build_market_summary
     from reason_cache import (
         NOTICE_REFILL_HOUR,
         NOTICE_REFILL_MINUTE,
@@ -145,8 +145,10 @@ def purge_brief_cache(conn, *, as_of: str) -> None:
         return
     try:
         rows = conn.execute(
-            "SELECT key FROM settings WHERE key LIKE ?",
-            (CACHE_PREFIX + "%",),
+            # ESCAPE 必须显式声明：SQLite 里 `_` 默认是单字符通配、`\` 不是转义，
+            # 只写 replace("_", "\\_") 而漏掉 ESCAPE，pattern 会一行都匹配不上、清理永不生效。
+            "SELECT key FROM settings WHERE key LIKE ? ESCAPE '\\'",
+            (CACHE_PREFIX.replace("_", "\\_") + "%",),
         ).fetchall()
     except Exception:
         return
@@ -209,9 +211,12 @@ def assemble_brief_payload(conn, *, as_of: Optional[str] = None) -> Dict[str, An
 
     amount = 0.0
     try:
+        trade_stats = _today_trade_stats(conn, holding_map, today)
         amount = float(
             _portfolio_day_pnl(
-                holding_map, _today_trade_pnl(conn, holding_map, today)
+                holding_map,
+                trade_stats.get("pnl") or {},
+                float(trade_stats.get("base") or 0),
             ).get("amount")
             or 0
         )

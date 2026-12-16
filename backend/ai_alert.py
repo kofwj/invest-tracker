@@ -26,7 +26,13 @@ try:
     from .ai_payload import ALLOWED_KEYS, build_payload, validate_output
     from .cash import set_setting
     from .database import LOCAL_TZ, local_today_iso
-    from .market import PORTFOLIO_RULE_CODE, _holding_price_map, _portfolio_day_pnl, build_market_summary
+    from .market import (
+        PORTFOLIO_RULE_CODE,
+        _holding_price_map,
+        _portfolio_day_pnl,
+        _today_trade_stats,
+        build_market_summary,
+    )
     from .reason_cache import _holding_codes as _reason_holding_codes
     from .reason_cache import reasons_for_holdings
 except ImportError:
@@ -34,7 +40,13 @@ except ImportError:
     from ai_payload import ALLOWED_KEYS, build_payload, validate_output
     from cash import set_setting
     from database import LOCAL_TZ, local_today_iso
-    from market import PORTFOLIO_RULE_CODE, _holding_price_map, _portfolio_day_pnl, build_market_summary
+    from market import (
+        PORTFOLIO_RULE_CODE,
+        _holding_price_map,
+        _portfolio_day_pnl,
+        _today_trade_stats,
+        build_market_summary,
+    )
     from reason_cache import _holding_codes as _reason_holding_codes
     from reason_cache import reasons_for_holdings
 
@@ -190,10 +202,14 @@ def _rule_id_of(trigger: Any) -> Optional[int]:
         return None
 
 
-def _portfolio_direction(holding_map: Dict[str, Any]) -> str:
+def _portfolio_direction(
+    holding_map: Dict[str, Any],
+    trade_pnl: Optional[Dict[str, float]] = None,
+    trade_base: float = 0.0,
+) -> str:
     """只给词（up/down/flat），**不给数字** —— 金额与组合百分比永不同现。"""
     try:
-        pct = _portfolio_day_pnl(holding_map or {}).get("change_pct")
+        pct = _portfolio_day_pnl(holding_map or {}, trade_pnl, trade_base).get("change_pct")
     except Exception:
         logger.exception("ai_alert: portfolio day pnl failed")
         return "flat"
@@ -254,6 +270,17 @@ def assemble_alert_payload(conn, trigger: Dict[str, Any]) -> Dict[str, Any]:
         logger.exception("ai_alert: holding map failed")
         holding_map = {}
 
+    # 方向要和总览/简报同一口径：带上当日买卖的已实现盈亏（卖出日的收益已经落袋，
+    # 只看向上还是向下，不输出任何数字）
+    trade_pnl: Dict[str, float] = {}
+    trade_base = 0.0
+    try:
+        trade_stats = _today_trade_stats(conn, holding_map, today)
+        trade_pnl = trade_stats.get("pnl") or {}
+        trade_base = float(trade_stats.get("base") or 0)
+    except Exception:
+        logger.exception("ai_alert: today trade stats failed")
+
     trigger_code = str((trigger or {}).get("code") or "")
     reasons: List[Dict[str, Any]] = []
     moves: List[Dict[str, Any]] = []
@@ -274,7 +301,7 @@ def assemble_alert_payload(conn, trigger: Dict[str, Any]) -> Dict[str, Any]:
             "change_pct": (trigger or {}).get("change_pct"),
             "rule": (trigger or {}).get("rule_type"),
         },
-        portfolio_direction=_portfolio_direction(holding_map),
+        portfolio_direction=_portfolio_direction(holding_map, trade_pnl, trade_base),
         peers=_peers(holding_map, trigger_code),
         benchmark=_benchmark(conn),
         reasons=reasons,
