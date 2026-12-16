@@ -11,8 +11,11 @@ echo "==> [1/4] 检查桌面打包工具链"
 
 # 1. Node & npm
 if ! command -v node >/dev/null 2>&1; then
-  if [ -x "/Users/jian/.workbuddy-ai/binaries/node/versions/22.22.2-2/bin/node" ]; then
-    export PATH="/Users/jian/.workbuddy-ai/binaries/node/versions/22.22.2-2/bin:$PATH"
+  # 兜底找本机自带的 node。用 $HOME 相对路径：写死绝对路径既换台机器就失效，
+  # 也会把打包机用户名带进公开仓库（scripts/privacy_check.sh 会拦）。
+  NODE_FALLBACK="$HOME/.workbuddy-ai/binaries/node/versions/22.22.2-2/bin/node"
+  if [ -x "$NODE_FALLBACK" ]; then
+    export PATH="$(dirname "$NODE_FALLBACK"):$PATH"
   fi
 fi
 if ! command -v node >/dev/null 2>&1; then
@@ -51,16 +54,20 @@ PYTHON_BIN="${PYTHON_BIN:-python3}"
 PYINSTALLER_BIN=""
 if command -v pyinstaller >/dev/null 2>&1; then
   PYINSTALLER_BIN="$(command -v pyinstaller)"
-elif [ -x "/Users/jian/.gemini/antigravity-ide/brain/529f738e-37ac-46f6-bd24-5729f7f0b198/scratch/venv/bin/pyinstaller" ]; then
-  PYINSTALLER_BIN="/Users/jian/.gemini/antigravity-ide/brain/529f738e-37ac-46f6-bd24-5729f7f0b198/scratch/venv/bin/pyinstaller"
-  PYTHON_BIN="/Users/jian/.gemini/antigravity-ide/brain/529f738e-37ac-46f6-bd24-5729f7f0b198/scratch/venv/bin/python"
 fi
-
-if [ -z "$PYINSTALLER_BIN" ]; then
+# 没有独立命令时退回 `python -m PyInstaller`：用同一个解释器，不会 venv 错配。
+run_pyinstaller() {
+  if [ -n "$PYINSTALLER_BIN" ]; then
+    "$PYINSTALLER_BIN" "$@"
+  else
+    "$PYTHON_BIN" -m PyInstaller "$@"
+  fi
+}
+if [ -z "$PYINSTALLER_BIN" ] && ! "$PYTHON_BIN" -m PyInstaller --version >/dev/null 2>&1; then
   echo "错误：未找到 pyinstaller，请在虚拟环境中安装（pip install pyinstaller）" >&2
   exit 1
 fi
-echo "    PyInstaller: $PYINSTALLER_BIN"
+echo "    PyInstaller: ${PYINSTALLER_BIN:-$PYTHON_BIN -m PyInstaller}"
 echo "    Python: $PYTHON_BIN"
 
 echo "==> [2/4] 构建前端生产包 (frontend/dist)"
@@ -74,7 +81,7 @@ mkdir -p scratch/pyinstaller-build
 
 BACKEND_SIDECAR="src-tauri/binaries/invest-tracker-backend-${TARGET_TRIPLE}"
 
-"$PYINSTALLER_BIN" \
+run_pyinstaller \
   --name "invest-tracker-backend-${TARGET_TRIPLE}" \
   --onefile \
   --clean \

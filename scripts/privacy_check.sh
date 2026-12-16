@@ -25,8 +25,16 @@ patterns=(
   'sk-[A-Za-z0-9_-]{20,}'
 )
 
+# 占位夹具：不是真实路径/凭据。放进来是因为脚本永远红等于没有检查，
+# 真泄漏会被假警报淹没。其余文件照常扫，别往这两个文件里塞真东西。
+excludes=(
+  ':!scripts/privacy_check.sh'
+  ':!tests/test_app_paths.py'   # HOME=/Users/alice
+  ':!tests/test_ai_usage.py'    # api_key=sk-secret-should-not-export
+)
+
 for pat in "${patterns[@]}"; do
-  if git grep -n -I -E "$pat" -- . ':!scripts/privacy_check.sh' >/tmp/invest_privacy_hits 2>/dev/null; then
+  if git grep -n -I -E "$pat" -- . "${excludes[@]}" >/tmp/invest_privacy_hits 2>/dev/null; then
     cat /tmp/invest_privacy_hits >&2
     bad "发现疑似隐私/密钥模式：$pat"
   fi
