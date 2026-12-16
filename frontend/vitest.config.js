@@ -17,6 +17,8 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     include: ['tests/**/*.test.js'],
+    // Node 25+ 的实验性 localStorage 会盖掉 jsdom 的，setup 里补回去（见文件注释）。
+    setupFiles: ['./tests/setup.js'],
     exclude: ['tests/mocks/**', 'node_modules/**'],
   },
 });
