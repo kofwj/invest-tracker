@@ -37,6 +37,7 @@
   },
   "overrides": {
     "postcss": "^8.5.23",
-    "nanoid": "^3.3.17"
+    "nanoid": "^3.3.17",
+    "follow-redirects": "^1.16.2"
   }
 }
